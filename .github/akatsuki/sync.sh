@@ -37,6 +37,16 @@ if git merge-base --is-ancestor "$latest_sha" "$base"; then
   exit 0
 fi
 
+# Some upstreams (Suwayomi) cut each release as a commit beside master, so a release tag is not always an
+# ancestor of a newer master base. Never move the fork back onto a release older than its base: that would drop
+# upstream commits the Akatsuki changes may rely on.
+if (( $(git log -1 --format=%ct "$latest_sha") <= $(git log -1 --format=%ct "$base") )); then
+  echo "Up to date: $latest_tag ($(git log -1 --format=%cs "$latest_sha")) is not newer than the base ${base:0:12} ($(git log -1 --format=%cs "$base"))"
+  echo "changed=false" >> "$OUT"
+  echo "tag=$latest_tag" >> "$OUT"
+  exit 0
+fi
+
 echo "Rebasing $BRANCH from ${base:0:12} onto $latest_tag (${latest_sha:0:12})"
 if ! git rebase --onto "$latest_sha" "$base" "$BRANCH"; then
   conflicts="$(git diff --name-only --diff-filter=U | tr '\n' ' ')"
