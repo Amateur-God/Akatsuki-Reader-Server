@@ -77,7 +77,9 @@ class MangaMutation {
         ids: List<Int>,
         patch: UpdateMangaPatch,
     ) {
-        val akatsukiInLibraryBefore = suwayomi.tachidesk.akatsuki.LibraryAddDownloader.inLibrary(userId, ids)
+        val akatsukiInLibraryBefore =
+            suwayomi.tachidesk.akatsuki.LibraryAddDownloader
+                .inLibrary(userId, ids)
         transaction {
             if (patch.inLibrary != null) {
                 val now = Instant.now().epochSecond
@@ -110,7 +112,8 @@ class MangaMutation {
                 }
             }
         }
-        suwayomi.tachidesk.akatsuki.LibraryAddDownloader.onAddedSince(userId, ids, akatsukiInLibraryBefore)
+        suwayomi.tachidesk.akatsuki.LibraryAddDownloader
+            .onAddedSince(userId, ids, akatsukiInLibraryBefore)
     }
 
     @RequireAuth

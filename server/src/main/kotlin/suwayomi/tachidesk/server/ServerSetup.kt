@@ -487,7 +487,8 @@ fun applicationSetup() {
         CEFManager.init()
     }
 
-    suwayomi.tachidesk.akatsuki.flaresolverr.FlareSolverrManager.init()
+    suwayomi.tachidesk.akatsuki.flaresolverr.FlareSolverrManager
+        .init()
 
     serverConfig.subscribeTo(
         serverConfig.extensionStores,

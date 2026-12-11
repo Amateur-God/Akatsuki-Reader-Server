@@ -49,13 +49,15 @@ class CloudflareInterceptor(
 
         // Check if Cloudflare anti-bot is on
         if (!(originalResponse.code in ERROR_CODES && originalResponse.header("Server") in SERVER_CHECK)) {
-            suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges.passed(originalRequest.url.host)
+            suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges
+                .passed(originalRequest.url.host)
             return originalResponse
         }
 
         if (!serverConfig.flareSolverrEnabled.value) {
             originalResponse.close()
-            throw suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges.challengeRequired(originalRequest, null)
+            throw suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges
+                .challengeRequired(originalRequest, null)
         }
 
         logger.debug { "Cloudflare anti-bot is on, CloudflareInterceptor is kicking in..." }
@@ -67,7 +69,8 @@ class CloudflareInterceptor(
             resolveCloudflare(chain, originalRequest, originalResponse, flareResponseFallback)
         } catch (e: Exception) {
             // Because OkHttp's enqueue only handles IOExceptions, wrap the exception so that we don't crash the entire app
-            throw suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges.challengeRequired(originalRequest, e)
+            throw suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges
+                .challengeRequired(originalRequest, e)
         }
     }
 

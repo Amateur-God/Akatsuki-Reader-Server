@@ -252,7 +252,12 @@ object FlareSolverrManager {
     private fun versionDir(version: String) = File(baseDir, version.replace(Regex("[^A-Za-z0-9._-]"), "_"))
 
     private fun installedVersion(): String? {
-        val version = currentFile.takeIf { it.exists() }?.readText()?.trim()?.ifBlank { null } ?: return null
+        val version =
+            currentFile
+                .takeIf { it.exists() }
+                ?.readText()
+                ?.trim()
+                ?.ifBlank { null } ?: return null
         val executable = File(versionDir(version), platform?.executable ?: return null)
         return version.takeIf { executable.exists() }
     }
@@ -305,7 +310,10 @@ object FlareSolverrManager {
                             .waitFor()
                     check(exit == 0) { "tar exited with $exit" }
                 }
-                Platform.WINDOWS_X64 -> unzip(archive, staging)
+
+                Platform.WINDOWS_X64 -> {
+                    unzip(archive, staging)
+                }
             }
             val executable = File(staging, platform.executable)
             check(executable.exists()) { "Archive does not contain ${platform.executable}" }
