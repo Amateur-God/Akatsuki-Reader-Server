@@ -1,0 +1,44 @@
+# Akatsuki Reader Server with Docker (alternative to deploy/akatsuki-install.sh; use this on ARM machines).
+#
+#   echo "AKATSUKI_PASSWORD=choose-a-password" > .env
+#   docker compose up -d
+#
+# FlareSolverr runs as its own container here: the server's managed FlareSolverr is switched off, because
+# FlareSolverr only ships x86-64 builds. Watchtower keeps both images up to date.
+services:
+  akatsuki-server:
+    image: ghcr.io/amateur-god/akatsuki-reader-server:latest
+    container_name: akatsuki-server
+    restart: unless-stopped
+    ports:
+      - "4567:4567"
+    environment:
+      AKATSUKI_OPTS: >-
+        -Dsuwayomi.tachidesk.config.server.authMode=UI_LOGIN
+        -Dsuwayomi.tachidesk.config.server.authUsername=${AKATSUKI_USERNAME:-admin}
+        -Dsuwayomi.tachidesk.config.server.authPassword=${AKATSUKI_PASSWORD:?set AKATSUKI_PASSWORD in .env}
+        -Dsuwayomi.tachidesk.config.server.flareSolverrEnabled=true
+        -Dsuwayomi.tachidesk.config.server.flareSolverrUrl=http://flaresolverr:8191
+      AKATSUKI_FLARESOLVERR_MANAGED: "false"
+    volumes:
+      - akatsuki-data:/home/akatsuki/data
+    depends_on:
+      - flaresolverr
+
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:latest
+    container_name: flaresolverr
+    restart: unless-stopped
+    environment:
+      LOG_LEVEL: info
+
+  watchtower:
+    image: containrrr/watchtower
+    container_name: watchtower
+    restart: unless-stopped
+    command: --cleanup --interval 86400 akatsuki-server flaresolverr
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+volumes:
+  akatsuki-data:

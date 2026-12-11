@@ -1,0 +1,106 @@
+@file:Suppress("unused")
+
+package suwayomi.tachidesk.graphql.akatsuki
+
+/*
+ * Akatsuki fork additions: GraphQL mutations used by the Akatsuki Reader app.
+ */
+
+import eu.kanade.tachiyomi.source.model.MangasPage
+import eu.kanade.tachiyomi.source.model.SManga
+import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.jdbc.select
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import suwayomi.tachidesk.akatsuki.AkatsukiSettings
+import suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges
+import suwayomi.tachidesk.akatsuki.flaresolverr.FlareSolverrManager
+import suwayomi.tachidesk.graphql.directives.RequireAuth
+import suwayomi.tachidesk.graphql.directives.RequirePermissions
+import suwayomi.tachidesk.manga.impl.MangaList.insertOrUpdate
+import suwayomi.tachidesk.manga.model.table.MangaTable
+import suwayomi.tachidesk.server.JavalinSetup.future
+import suwayomi.tachidesk.server.user.UserPermission
+import java.util.concurrent.CompletableFuture
+
+class AkatsukiMutation {
+    data class AkatsukiSettingsPatch(
+        val downloadAllChaptersOnLibraryAdd: Boolean? = null,
+        val flareSolverrManaged: Boolean? = null,
+        val flareSolverrAutoUpdate: Boolean? = null,
+        val flareSolverrPort: Int? = null,
+    )
+
+    @RequireAuth
+    @RequirePermissions(UserPermission.MANAGE_SETTINGS)
+    fun akatsukiUpdateSettings(patch: AkatsukiSettingsPatch): AkatsukiSettingsType {
+        val before = AkatsukiSettings.value
+        val after =
+            AkatsukiSettings.update { current ->
+                current.copy(
+                    downloadAllChaptersOnLibraryAdd = patch.downloadAllChaptersOnLibraryAdd ?: current.downloadAllChaptersOnLibraryAdd,
+                    flareSolverrManaged = patch.flareSolverrManaged ?: current.flareSolverrManaged,
+                    flareSolverrAutoUpdate = patch.flareSolverrAutoUpdate ?: current.flareSolverrAutoUpdate,
+                    flareSolverrPort = patch.flareSolverrPort?.takeIf { it in 1..65535 } ?: current.flareSolverrPort,
+                )
+            }
+        if (before.flareSolverrManaged != after.flareSolverrManaged || before.flareSolverrPort != after.flareSolverrPort) {
+            if (after.flareSolverrManaged) FlareSolverrManager.start() else FlareSolverrManager.stop()
+        }
+        return currentAkatsukiSettings()
+    }
+
+    /** Checks GitHub for a newer FlareSolverr now. Returns the version it switched to, or null. */
+    @RequireAuth
+    @RequirePermissions(UserPermission.MANAGE_SETTINGS)
+    fun akatsukiUpdateFlareSolverr(): CompletableFuture<String?> =
+        future {
+            FlareSolverrManager.checkForUpdate()
+        }
+
+    data class AkatsukiEnsureMangaInput(
+        val sourceId: Long,
+        val url: String,
+        val title: String,
+        val thumbnailUrl: String? = null,
+    )
+
+    /**
+     * Returns the server manga id for a source url, creating a bare entry when the server does not know it yet.
+     * The app keeps the source url as its key, so its library survives a server database reset.
+     */
+    @RequireAuth
+    fun akatsukiEnsureManga(input: AkatsukiEnsureMangaInput): Int {
+        val existing =
+            transaction {
+                MangaTable
+                    .select(MangaTable.id)
+                    .where { (MangaTable.sourceReference eq input.sourceId) and (MangaTable.url eq input.url) }
+                    .firstOrNull()
+                    ?.get(MangaTable.id)
+                    ?.value
+            }
+        if (existing != null) return existing
+
+        val manga =
+            SManga.create().apply {
+                url = input.url
+                title = input.title
+                thumbnail_url = input.thumbnailUrl
+            }
+        return MangasPage(listOf(manga), false).insertOrUpdate(input.sourceId).first()
+    }
+
+    /** The app reports that the user finished a challenge for [host]. */
+    @RequireAuth
+    fun akatsukiChallengeSolved(host: String): Boolean {
+        CloudflareChallenges.markSolved(host)
+        return true
+    }
+
+    @RequireAuth
+    fun akatsukiDismissChallenge(host: String): Boolean {
+        CloudflareChallenges.dismiss(host)
+        return true
+    }
+}

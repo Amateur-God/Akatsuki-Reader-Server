@@ -28,7 +28,6 @@ import okio.Buffer
 import suwayomi.tachidesk.server.serverConfig
 import suwayomi.tachidesk.server.util.buildSocksProxyUrl
 import uy.kohesive.injekt.injectLazy
-import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
@@ -50,11 +49,13 @@ class CloudflareInterceptor(
 
         // Check if Cloudflare anti-bot is on
         if (!(originalResponse.code in ERROR_CODES && originalResponse.header("Server") in SERVER_CHECK)) {
+            suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges.passed(originalRequest.url.host)
             return originalResponse
         }
 
         if (!serverConfig.flareSolverrEnabled.value) {
-            throw IOException("Cloudflare bypass currently disabled")
+            originalResponse.close()
+            throw suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges.challengeRequired(originalRequest, null)
         }
 
         logger.debug { "Cloudflare anti-bot is on, CloudflareInterceptor is kicking in..." }
@@ -66,7 +67,7 @@ class CloudflareInterceptor(
             resolveCloudflare(chain, originalRequest, originalResponse, flareResponseFallback)
         } catch (e: Exception) {
             // Because OkHttp's enqueue only handles IOExceptions, wrap the exception so that we don't crash the entire app
-            throw IOException(e)
+            throw suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges.challengeRequired(originalRequest, e)
         }
     }
 

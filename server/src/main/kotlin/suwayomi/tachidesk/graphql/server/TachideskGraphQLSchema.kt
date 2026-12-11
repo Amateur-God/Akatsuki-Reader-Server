@@ -126,7 +126,7 @@ object GraphQLSchemaProvider {
                         TopLevelObject(UpdateQuery()),
                         TopLevelObject(UserQuery()),
                         TopLevelObject(UserSettingsQuery()),
-                    ),
+                    ) + TopLevelObject(suwayomi.tachidesk.graphql.akatsuki.AkatsukiQuery()),
                 mutations =
                     listOf(
                         TopLevelObject(BackupMutation()),
@@ -148,7 +148,7 @@ object GraphQLSchemaProvider {
                         TopLevelObject(UserMutation()),
                         TopLevelObject(UserSettingsMutation()),
                         TopLevelObject(WebviewMutation()),
-                    ),
+                    ) + TopLevelObject(suwayomi.tachidesk.graphql.akatsuki.AkatsukiMutation()),
                 subscriptions =
                     listOf(
                         TopLevelObject(DownloadSubscription()),

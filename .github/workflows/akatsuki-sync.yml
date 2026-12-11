@@ -1,0 +1,164 @@
+# Akatsuki fork: follow Suwayomi releases automatically.
+#
+# Every 6 hours: if Suwayomi published a newer release, replay the Akatsuki commits onto it, then build the server
+# jar, publish it as a GitHub release and push the Docker image to GHCR. A push to the akatsuki branch releases too.
+# On a rebase conflict nothing is released and an issue is opened instead.
+#
+# One-time setup in the repository settings (see AKATSUKI.md): secret SYNC_TOKEN (PAT with contents + workflows
+# write), make "akatsuki" the default branch, disable the upstream workflows.
+name: Akatsuki sync and release
+
+on:
+  schedule:
+    - cron: "41 */6 * * *"
+  push:
+    branches: [akatsuki]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+    inputs:
+      force-release:
+        description: Build and release even if nothing changed
+        type: boolean
+        default: false
+
+concurrency:
+  group: akatsuki-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+  packages: write
+
+env:
+  UPSTREAM_URL: https://github.com/Suwayomi/Suwayomi-Server.git
+  BRANCH: akatsuki
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    outputs:
+      changed: ${{ steps.sync.outputs.changed }}
+      tag: ${{ steps.sync.outputs.tag }}
+      has_pat: ${{ steps.pat.outputs.has_pat }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BRANCH }}
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN || github.token }}
+
+      - name: Check for SYNC_TOKEN
+        id: pat
+        env:
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+        run: echo "has_pat=$([ -n "$SYNC_TOKEN" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Rebase onto the newest Suwayomi release
+        id: sync
+        env:
+          # Suwayomi tags look like v2.4.2373
+          TAG_REGEX: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+        run: |
+          set +e
+          .github/akatsuki/sync.sh
+          code=$?
+          set -e
+          if [ "$code" = "2" ]; then echo "conflict=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          exit $code
+
+      - name: Push the rebased branch
+        if: steps.sync.outputs.changed == 'true'
+        run: git push --force-with-lease origin "HEAD:${BRANCH}"
+
+      - name: Report a conflict
+        if: steps.sync.outputs.conflict == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.sync.outputs.tag }}
+          FILES: ${{ steps.sync.outputs.conflicts }}
+        run: |
+          title="Akatsuki: rebase onto Suwayomi $TAG needs a manual fix"
+          if gh issue list --state open --search "$title in:title" --json number --jq 'length' | grep -q '^0$'; then
+            gh issue create --title "$title" --body "Replaying the Akatsuki commits onto upstream \`$TAG\` conflicted in:
+
+          \`$FILES\`
+
+          Nothing was released. Resolve it locally:
+          \`\`\`
+          git fetch https://github.com/Suwayomi/Suwayomi-Server.git --tags
+          git rebase --onto $TAG \$(cut -d' ' -f1 .akatsuki/upstream-base) akatsuki
+          # fix, then: echo \"\$(git rev-list -n1 $TAG) $TAG\" > .akatsuki/upstream-base && git commit -am 'Akatsuki: rebase onto upstream $TAG'
+          git push --force-with-lease origin akatsuki
+          \`\`\`"
+          fi
+
+  release:
+    needs: sync
+    # A push made with SYNC_TOKEN starts its own run (event "push"), which releases; without the PAT the push
+    # cannot start a run, so this run releases.
+    if: >-
+      (needs.sync.outputs.changed == 'true' && needs.sync.outputs.has_pat != 'true') ||
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && inputs.force-release)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BRANCH }}
+          fetch-depth: 0
+
+      - name: Work out the version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base_tag=$(cut -d' ' -f2 .akatsuki/upstream-base)
+          # Before the first upstream release sync the base is a branch name; use the newest upstream tag then.
+          if ! echo "$base_tag" | grep -qE '^v[0-9]'; then
+            git fetch --quiet --tags "$UPSTREAM_URL"
+            base_tag=$(git tag -l --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1)
+          fi
+          existing=$(gh release list --limit 200 --json tagName --jq ".[].tagName" | grep -c "^${base_tag}-akatsuki\." || true)
+          echo "tag=${base_tag}-akatsuki.$((existing + 1))" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: 21
+          distribution: temurin
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build the server jar
+        env:
+          ProductBuildType: Stable
+        run: |
+          mkdir -p ~/.gradle
+          cp .github/runner-files/ci-gradle.properties ~/.gradle/gradle.properties
+          ./gradlew :server:downloadWebUI :server:shadowJar --stacktrace
+          mkdir -p out
+          cp "$(ls server/build/*.jar | grep -v -- '-plain' | head -n1)" "out/akatsuki-server-${{ steps.version.outputs.tag }}.jar"
+          ls -l out
+
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ env.BRANCH }}
+          name: Akatsuki Reader Server ${{ steps.version.outputs.tag }}
+          body: |
+            Akatsuki Reader Server, based on Suwayomi-Server (upstream base: `${{ needs.sync.outputs.tag }}`).
+
+            Ubuntu install or update: `curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/akatsuki/deploy/akatsuki-install.sh | sudo bash`
+            Docker: `ghcr.io/${{ github.repository_owner }}/akatsuki-reader-server:latest` (see deploy/docker-compose.yml)
+          files: out/*.jar
+
+      - name: Build and push the Docker image
+        run: |
+          image="ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/akatsuki-reader-server"
+          cp out/*.jar deploy/akatsuki-server.jar
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker build -t "$image:latest" -t "$image:${{ steps.version.outputs.tag }}" deploy
+          docker push "$image:latest"
+          docker push "$image:${{ steps.version.outputs.tag }}"

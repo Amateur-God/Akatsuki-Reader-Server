@@ -70,6 +70,7 @@ object Library {
             }.apply {
                 handleMangaThumbnail(mangaId)
             }
+            suwayomi.tachidesk.akatsuki.LibraryAddDownloader.onAdded(userId, listOf(mangaId))
         }
     }
 

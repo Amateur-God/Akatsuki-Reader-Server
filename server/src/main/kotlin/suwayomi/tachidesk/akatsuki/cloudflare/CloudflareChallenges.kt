@@ -1,0 +1,121 @@
+package suwayomi.tachidesk.akatsuki.cloudflare
+
+/*
+ * Akatsuki fork additions: Cloudflare challenges that need a human.
+ *
+ * When FlareSolverr is unavailable or fails, the interceptor throws [CloudflareChallengeRequiredException]
+ * and records the host here. Clients (the Akatsuki Reader app) read the pending list, let the user solve the
+ * challenge in the server's own browser (KCEF, streamed over the webview websocket), then report it solved.
+ * Because the browser runs on the server, the clearance cookie matches the server's IP and User-Agent.
+ */
+
+import eu.kanade.tachiyomi.network.NetworkHelper
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Request
+import suwayomi.tachidesk.manga.impl.download.DownloadManager
+import suwayomi.tachidesk.manga.impl.download.model.DownloadState
+import uy.kohesive.injekt.injectLazy
+import java.io.IOException
+import java.time.Instant
+
+/** Marker that clients can match on in an error message, even after wrapping. */
+const val CLOUDFLARE_CHALLENGE_MARKER = "AKATSUKI_CF_CHALLENGE"
+
+class CloudflareChallengeRequiredException(
+    val url: String,
+    val host: String,
+    cause: Throwable? = null,
+) : IOException("$CLOUDFLARE_CHALLENGE_MARKER url=$url", cause)
+
+data class PendingCloudflareChallenge(
+    val host: String,
+    val url: String,
+    /** Epoch seconds of the first failure. */
+    val since: Long,
+    /** Epoch seconds of the most recent failure. */
+    val lastSeen: Long,
+    val failures: Int,
+)
+
+object CloudflareChallenges {
+    private val logger = KotlinLogging.logger {}
+    private val network: NetworkHelper by injectLazy()
+
+    private val pendingFlow = MutableStateFlow<Map<String, PendingCloudflareChallenge>>(emptyMap())
+    val pending: StateFlow<Map<String, PendingCloudflareChallenge>> = pendingFlow.asStateFlow()
+
+    /** Records the failure and builds the exception the interceptor throws. */
+    fun challengeRequired(
+        request: Request,
+        cause: Throwable?,
+    ): CloudflareChallengeRequiredException {
+        val host = request.url.host
+        // Use the site root: it is the page a human solves, and it avoids leaking API paths and tokens.
+        val url = "${request.url.scheme}://$host/"
+        val now = Instant.now().epochSecond
+        pendingFlow.update { current ->
+            val existing = current[host]
+            current +
+                (
+                    host to
+                        PendingCloudflareChallenge(
+                            host = host,
+                            url = url,
+                            since = existing?.since ?: now,
+                            lastSeen = now,
+                            failures = (existing?.failures ?: 0) + 1,
+                        )
+                )
+        }
+        logger.info { "Cloudflare challenge needs a human for $host" }
+        return CloudflareChallengeRequiredException(url, host, cause)
+    }
+
+    /** Called when a request to [host] gets through without a challenge. Cheap when nothing is pending. */
+    fun passed(host: String) {
+        if (host !in pendingFlow.value) return
+        markSolved(host)
+    }
+
+    /** True when the server's cookie store holds a clearance cookie for [url]'s host. */
+    fun hasClearance(url: String): Boolean {
+        val httpUrl = url.toHttpUrlOrNull() ?: return false
+        return network.cookieStore.get(httpUrl).any { it.name == "cf_clearance" }
+    }
+
+    /** Removes [host] from the pending list and retries downloads that failed in the meantime. */
+    fun markSolved(host: String) {
+        val removed = pendingFlow.value.containsKey(host)
+        pendingFlow.update { it - host }
+        if (removed) {
+            logger.info { "Cloudflare challenge for $host solved" }
+            retryFailedDownloads()
+        }
+    }
+
+    fun dismiss(host: String) {
+        pendingFlow.update { it - host }
+    }
+
+    private fun retryFailedDownloads() {
+        try {
+            val failed =
+                DownloadManager
+                    .getStatus()
+                    .queue
+                    .filter { it.state == DownloadState.Error }
+                    .map { it.chapterId }
+            if (failed.isNotEmpty()) {
+                DownloadManager.enqueue(failed)
+                DownloadManager.start()
+            }
+        } catch (e: Exception) {
+            logger.warn(e) { "Failed to retry downloads after a solved challenge" }
+        }
+    }
+}

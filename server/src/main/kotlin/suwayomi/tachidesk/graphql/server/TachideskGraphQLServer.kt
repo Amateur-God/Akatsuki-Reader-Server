@@ -73,7 +73,7 @@ class TachideskGraphQLServer(
                     }
 
                     val error =
-                        ExceptionWhileDataFetching(
+                        suwayomi.tachidesk.akatsuki.cloudflare.CloudflareGraphQLErrors.map(exception, path, sourceLocation) ?: ExceptionWhileDataFetching(
                             path,
                             Throwable(exception.message + "\r\n\r\n" + exception.stackTraceToString(), exception),
                             sourceLocation,

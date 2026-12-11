@@ -1,0 +1,140 @@
+@file:Suppress("unused")
+
+package suwayomi.tachidesk.graphql.akatsuki
+
+/*
+ * Akatsuki fork additions: GraphQL API used by the Akatsuki Reader app.
+ * Lives under suwayomi.tachidesk.graphql because the schema generator only scans that package.
+ */
+
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.jdbc.select
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import suwayomi.tachidesk.akatsuki.AkatsukiSettings
+import suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges
+import suwayomi.tachidesk.akatsuki.cloudflare.PendingCloudflareChallenge
+import suwayomi.tachidesk.akatsuki.flaresolverr.FlareSolverrManager
+import suwayomi.tachidesk.graphql.directives.RequireAuth
+import suwayomi.tachidesk.manga.model.table.MangaTable
+import suwayomi.tachidesk.server.generated.BuildConfig
+import suwayomi.tachidesk.server.serverConfig
+
+/** Version of the Akatsuki API. Bump it when the app needs to know about a change. */
+const val AKATSUKI_API_VERSION = 1
+
+data class AkatsukiCapabilities(
+    val fork: String,
+    val apiVersion: Int,
+    val serverVersion: String,
+    val features: List<String>,
+)
+
+data class AkatsukiSettingsType(
+    val downloadAllChaptersOnLibraryAdd: Boolean,
+    val flareSolverrManaged: Boolean,
+    val flareSolverrAutoUpdate: Boolean,
+    val flareSolverrPort: Int,
+)
+
+data class AkatsukiFlareSolverrStatus(
+    val managed: Boolean,
+    val status: String,
+    val version: String?,
+    val enabled: Boolean,
+    val url: String,
+)
+
+data class AkatsukiCloudflareChallenge(
+    val host: String,
+    val url: String,
+    val since: Long,
+    val lastSeen: Long,
+    val failures: Int,
+)
+
+data class AkatsukiMangaUrlMatch(
+    val url: String,
+    val mangaId: Int?,
+)
+
+fun PendingCloudflareChallenge.toType() = AkatsukiCloudflareChallenge(host, url, since, lastSeen, failures)
+
+fun currentAkatsukiSettings(): AkatsukiSettingsType =
+    AkatsukiSettings.value.let {
+        AkatsukiSettingsType(
+            downloadAllChaptersOnLibraryAdd = it.downloadAllChaptersOnLibraryAdd,
+            flareSolverrManaged = it.flareSolverrManaged,
+            flareSolverrAutoUpdate = it.flareSolverrAutoUpdate,
+            flareSolverrPort = it.flareSolverrPort,
+        )
+    }
+
+class AkatsukiQuery {
+    /** Lets clients detect an Akatsuki server. Needs no login so the app can probe before asking for credentials. */
+    fun akatsukiCapabilities(): AkatsukiCapabilities =
+        AkatsukiCapabilities(
+            fork = "akatsuki",
+            apiVersion = AKATSUKI_API_VERSION,
+            serverVersion = BuildConfig.VERSION,
+            features =
+                listOf(
+                    "download-all-on-library-add",
+                    "managed-flaresolverr",
+                    "cloudflare-challenges",
+                    "manga-by-url",
+                ),
+        )
+
+    @RequireAuth
+    fun akatsukiSettings(): AkatsukiSettingsType = currentAkatsukiSettings()
+
+    @RequireAuth
+    fun akatsukiFlareSolverrStatus(): AkatsukiFlareSolverrStatus =
+        AkatsukiFlareSolverrStatus(
+            managed = AkatsukiSettings.value.flareSolverrManaged,
+            status = FlareSolverrManager.status,
+            version = FlareSolverrManager.runningVersion,
+            enabled = serverConfig.flareSolverrEnabled.value,
+            url = serverConfig.flareSolverrUrl.value,
+        )
+
+    /** Hosts where a human has to solve a Cloudflare challenge in the server's browser. */
+    @RequireAuth
+    fun akatsukiPendingChallenges(): List<AkatsukiCloudflareChallenge> =
+        CloudflareChallenges.pending.value.values
+            .sortedBy { it.since }
+            .map { it.toType() }
+
+    /**
+     * True when the server holds a Cloudflare clearance cookie for [url]'s host.
+     * A positive answer also clears the host from the pending list and retries failed downloads.
+     */
+    @RequireAuth
+    fun akatsukiCloudflareSolved(url: String): Boolean {
+        val solved = CloudflareChallenges.hasClearance(url)
+        if (solved) {
+            url.toHttpUrlOrNull()?.host?.let { CloudflareChallenges.markSolved(it) }
+        }
+        return solved
+    }
+
+    /** Maps source urls to server manga ids, without creating anything. Unknown urls give a null id. */
+    @RequireAuth
+    fun akatsukiMangaIdsByUrl(
+        sourceId: Long,
+        urls: List<String>,
+    ): List<AkatsukiMangaUrlMatch> {
+        if (urls.isEmpty()) return emptyList()
+        val found =
+            transaction {
+                MangaTable
+                    .select(MangaTable.id, MangaTable.url)
+                    .where { (MangaTable.sourceReference eq sourceId) and (MangaTable.url inList urls) }
+                    .associate { it[MangaTable.url] to it[MangaTable.id].value }
+            }
+        return urls.map { AkatsukiMangaUrlMatch(it, found[it]) }
+    }
+}
