@@ -32,6 +32,7 @@ import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
+import suwayomi.tachidesk.akatsuki.DownloadBacklog
 import suwayomi.tachidesk.graphql.types.ChapterDownloadReorder
 import suwayomi.tachidesk.manga.impl.download.model.DownloadChapter
 import suwayomi.tachidesk.manga.impl.download.model.DownloadQueueItem
@@ -99,7 +100,9 @@ object DownloadManager {
     fun restoreAndResumeDownloads() {
         scope.launch {
             logger.debug { "restoreAndResumeDownloads: Restore download queue..." }
-            enqueue(loadDownloadQueue())
+            // Akatsuki: a saved queue can hold the whole library; the backlog keeps the queue short
+            enqueue(DownloadBacklog.keepForQueue(loadDownloadQueue()))
+            DownloadBacklog.start()
 
             if (downloadQueue.size > 0) {
                 logger.info { "restoreAndResumeDownloads: Restored download queue, starting downloads..." }
@@ -305,6 +308,8 @@ object DownloadManager {
     fun enqueue(
         userId: Int,
         chapterIds: List<Int>,
+        // Akatsuki: false only marks the request; the caller queues the chapters (the download backlog)
+        addToQueue: Boolean = true,
     ): List<Int> {
         if (chapterIds.isEmpty()) return emptyList()
 
@@ -346,7 +351,7 @@ object DownloadManager {
                 chapterIdsToEnqueue.toList()
             }
 
-        enqueue(chapterIds)
+        if (addToQueue) enqueue(chapterIds)
 
         return chapterIds
     }

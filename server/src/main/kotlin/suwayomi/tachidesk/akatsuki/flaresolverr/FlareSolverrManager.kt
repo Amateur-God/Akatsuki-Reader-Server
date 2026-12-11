@@ -63,6 +63,8 @@ object FlareSolverrManager {
     var runningVersion: String? = null
         private set
 
+    private const val EXTERNAL = "running (already on the port)"
+
     private val baseDir by lazy { File(applicationDirs.dataRoot, "flaresolverr") }
     private val currentFile by lazy { File(baseDir, "current") }
     private val logFile by lazy { File(baseDir, "flaresolverr.log") }
@@ -178,6 +180,21 @@ object FlareSolverrManager {
             }
 
             if (process?.isAlive != true) {
+                process?.let { exited ->
+                    logger.warn { "FlareSolverr exited (code ${exited.exitValue()}): ${lastLogLines()}" }
+                    process = null
+                    runningVersion = null
+                }
+                // Something else already answers on the port, such as a FlareSolverr left over from an earlier start
+                // or one in Docker. A copy started now cannot bind the port and exits, so use that one instead.
+                if (isHealthy()) {
+                    if (status != EXTERNAL) logger.info { "FlareSolverr is already running on $localUrl; using it" }
+                    status = EXTERNAL
+                    pointServerAtManagedInstance()
+                    delay(30.seconds)
+                    continue
+                }
+                if (status == EXTERNAL) logger.info { "The FlareSolverr on $localUrl stopped; starting our own" }
                 mutex.withLock { launchProcess(platform, version) }
                 if (awaitHealthy()) {
                     backoff = 5.seconds
@@ -412,6 +429,15 @@ object FlareSolverrManager {
                 }.start()
         runningVersion = version
     }
+
+    /** The end of FlareSolverr's own log, to say why it stopped. */
+    private fun lastLogLines(): String =
+        runCatching {
+            logFile
+                .readLines()
+                .takeLast(5)
+                .joinToString(" | ")
+        }.getOrDefault("no log")
 
     private fun trimLog(file: File) {
         if (file.exists() && file.length() > 10L * 1024 * 1024) file.delete()

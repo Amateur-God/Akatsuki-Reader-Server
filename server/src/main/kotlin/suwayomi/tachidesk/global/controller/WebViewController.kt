@@ -66,7 +66,11 @@ object WebViewController {
 
     fun webviewWS(ws: WsConfig) {
         ws.onConnect { ctx ->
-            ctx.getAttribute(Attribute.TachideskUser).requireUser()
+            // Akatsuki: refuse a socket that isn't logged in yet with a close, not an uncaught exception and stack trace
+            if (runCatching { ctx.getAttribute(Attribute.TachideskUser).requireUser() }.isFailure) {
+                ctx.closeSession(1008, "Unauthorized")
+                return@onConnect
+            }
             WebView.addClient(ctx)
         }
         ws.onMessage { ctx ->

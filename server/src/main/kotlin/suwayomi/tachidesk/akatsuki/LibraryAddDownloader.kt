@@ -56,8 +56,10 @@ object LibraryAddDownloader {
                     val chapters = Chapter.getChapterList(mangaId, onlineFetch = false)
                     // oldest first, so reading can start while the rest downloads
                     val chapterIds = chapters.sortedBy { it.index }.map { it.id }
-                    val queued = DownloadManager.enqueue(userId, chapterIds)
-                    logger.info { "Library add: queued ${queued.size}/${chapterIds.size} chapters of manga $mangaId" }
+                    // the backlog feeds them to the queue a few at a time; the whole library at once froze the web UI
+                    val toDownload = DownloadManager.enqueue(userId, chapterIds, addToQueue = false)
+                    DownloadBacklog.add(toDownload)
+                    logger.info { "Library add: ${toDownload.size}/${chapterIds.size} chapters of manga $mangaId to download" }
                 } catch (e: Exception) {
                     logger.error(e) { "Library add: failed to queue chapters of manga $mangaId" }
                 }
