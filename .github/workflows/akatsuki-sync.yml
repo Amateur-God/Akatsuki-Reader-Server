@@ -79,8 +79,7 @@ jobs:
           FILES: ${{ steps.sync.outputs.conflicts }}
         run: |
           title="Akatsuki: rebase onto Suwayomi $TAG needs a manual fix"
-          if gh issue list --state open --search "$title in:title" --json number --jq 'length' | grep -q '^0$'; then
-            gh issue create --title "$title" --body "Replaying the Akatsuki commits onto upstream \`$TAG\` conflicted in:
+          body="Replaying the Akatsuki commits onto upstream \`$TAG\` conflicted in:
 
           \`$FILES\`
 
@@ -91,8 +90,17 @@ jobs:
           # fix, then: echo \"\$(git rev-list -n1 $TAG) $TAG\" > .akatsuki/upstream-base && git commit -am 'Akatsuki: rebase onto upstream $TAG'
           git push --force-with-lease origin akatsuki
           \`\`\`"
+          # Always visible on the run page, even when the repository has Issues turned off (the default for forks).
+          printf '## %s\n\n%s\n' "$title" "$body" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .has_issues)" = "true" ]; then
+            if gh issue list --state open --search "$title in:title" --json number --jq 'length' | grep -q '^0$'; then
+              gh issue create --title "$title" --body "$body" || echo "::warning::Could not open an issue"
+            fi
+          else
+            echo "::warning::Issues are turned off in this repository, so no issue was opened. Turn them on in Settings > General > Features to get one."
           fi
-
+          echo "::error::Rebase onto $TAG conflicted in: $FILES"
+          exit 1
   release:
     needs: sync
     # A push made with SYNC_TOKEN starts its own run (event "push"), which releases; without the PAT the push
