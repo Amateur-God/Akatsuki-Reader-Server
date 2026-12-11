@@ -1,4 +1,4 @@
-# Akatsuki Reader Server with Docker (alternative to deploy/akatsuki-install.sh; use this on ARM machines).
+# Akatsuki Reader Server with Docker (alternative to deploy/akatsuki-install.sh). The image is built for x86-64.
 #
 #   echo "AKATSUKI_PASSWORD=choose-a-password" > .env
 #   docker compose up -d
