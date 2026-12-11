@@ -191,6 +191,8 @@ User=$SERVICE_USER
 Group=$SERVICE_GROUP
 # Files the server creates stay writable for the group (shared media folders).
 UMask=0002
+# A /tmp of its own, so temp files left by an earlier service user can't block downloads.
+PrivateTmp=true
 EnvironmentFile=$CONF_DIR/env
 WorkingDirectory=$DATA_DIR
 # A virtual display for the server's browser and FlareSolverr's Chromium.
