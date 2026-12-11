@@ -20,7 +20,7 @@ import suwayomi.tachidesk.manga.model.table.SourceTable
 object ExtensionsForSources {
     private val logger = KotlinLogging.logger {}
 
-    enum class Status {
+    enum class AkatsukiExtensionInstallStatus {
         /** The source was already available on the server. */
         AVAILABLE,
 
@@ -36,7 +36,7 @@ object ExtensionsForSources {
 
     data class Result(
         val sourceId: Long,
-        val status: Status,
+        val status: AkatsukiExtensionInstallStatus,
         val extensionName: String?,
     )
 
@@ -93,10 +93,10 @@ object ExtensionsForSources {
             val provider = providers[id]
             val status =
                 when {
-                    id in available -> Status.AVAILABLE
-                    id in nowAvailable -> Status.INSTALLED
-                    provider == null -> Status.NOT_FOUND
-                    else -> Status.FAILED
+                    id in available -> AkatsukiExtensionInstallStatus.AVAILABLE
+                    id in nowAvailable -> AkatsukiExtensionInstallStatus.INSTALLED
+                    provider == null -> AkatsukiExtensionInstallStatus.NOT_FOUND
+                    else -> AkatsukiExtensionInstallStatus.FAILED
                 }
             Result(id, status, provider?.name)
         }

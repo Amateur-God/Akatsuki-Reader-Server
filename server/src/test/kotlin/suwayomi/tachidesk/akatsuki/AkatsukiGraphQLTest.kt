@@ -73,6 +73,25 @@ class AkatsukiGraphQLTest : GraphQLTest() {
     }
 
     @Test
+    fun installExtensionsForSourcesTakesTheAppsVariables() {
+        val mutation =
+            """
+            mutation(${'$'}ids: [LongString!]!) {
+              akatsukiInstallExtensionsForSources(sourceIds: ${'$'}ids) { sourceId status extensionName }
+            }
+            """.trimIndent()
+        val empty = graphql(mutation, mapOf("ids" to emptyList<String>()))
+        empty.assertNoErrors()
+        assertEquals(emptyList<Any>(), empty.dataPath("akatsukiInstallExtensionsForSources"))
+
+        // The local source is always there, so no repository is asked.
+        val local = graphql(mutation, mapOf("ids" to listOf("0")))
+        local.assertNoErrors()
+        assertEquals("0", local.dataPath("akatsukiInstallExtensionsForSources", "0", "sourceId"))
+        assertEquals("AVAILABLE", local.dataPath("akatsukiInstallExtensionsForSources", "0", "status"))
+    }
+
+    @Test
     fun settingsCanBeToggled() {
         val update =
             """

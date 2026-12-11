@@ -107,7 +107,7 @@ class AkatsukiMutation {
 
     data class AkatsukiSourceExtensionResult(
         val sourceId: Long,
-        val status: ExtensionsForSources.Status,
+        val status: ExtensionsForSources.AkatsukiExtensionInstallStatus,
         val extensionName: String?,
     )
 
