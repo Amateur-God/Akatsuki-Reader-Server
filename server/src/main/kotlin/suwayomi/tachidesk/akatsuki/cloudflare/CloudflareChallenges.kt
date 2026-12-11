@@ -58,6 +58,7 @@ object CloudflareChallenges {
         // Use the site root: it is the page a human solves, and it avoids leaking API paths and tokens.
         val url = "${request.url.scheme}://$host/"
         val now = Instant.now().epochSecond
+        val isNew = host !in pendingFlow.value
         pendingFlow.update { current ->
             val existing = current[host]
             current +
@@ -72,9 +73,31 @@ object CloudflareChallenges {
                         )
                 )
         }
-        logger.info { "Cloudflare challenge needs a human for $host" }
+        // Once per host until solved: every queued chapter and browse request would otherwise repeat it.
+        if (isNew) logger.info { "Cloudflare challenge needs a human for $host" }
         return CloudflareChallengeRequiredException(url, host, cause)
     }
+
+    /**
+     * True while [host] failed with a challenge less than [SOLVER_BACKOFF_SECONDS] ago. FlareSolverr already gave up
+     * on it, so asking again for every request only floods it and the log; after the back-off it gets another try.
+     */
+    fun recentlyNeedsHuman(
+        host: String,
+        now: Long = Instant.now().epochSecond,
+    ): Boolean {
+        val pending = pendingFlow.value[host] ?: return false
+        return now - pending.lastSeen < SOLVER_BACKOFF_SECONDS
+    }
+
+    /** The challenge somewhere in [error]'s cause chain (extensions wrap it in their own exceptions). */
+    fun challengeIn(error: Throwable): CloudflareChallengeRequiredException? =
+        generateSequence(error) { it.cause.takeIf { cause -> cause !== it } }
+            .take(16)
+            .filterIsInstance<CloudflareChallengeRequiredException>()
+            .firstOrNull()
+
+    private const val SOLVER_BACKOFF_SECONDS = 10 * 60L
 
     /** Called when a request to [host] gets through without a challenge. Cheap when nothing is pending. */
     fun passed(host: String) {

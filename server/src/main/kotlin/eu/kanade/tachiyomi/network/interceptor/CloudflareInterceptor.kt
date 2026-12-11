@@ -60,6 +60,15 @@ class CloudflareInterceptor(
                 .challengeRequired(originalRequest, null)
         }
 
+        // Akatsuki: FlareSolverr already failed on this host recently and it is waiting for a human.
+        if (suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges
+                .recentlyNeedsHuman(originalRequest.url.host)
+        ) {
+            originalResponse.close()
+            throw suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges
+                .challengeRequired(originalRequest, null)
+        }
+
         logger.debug { "Cloudflare anti-bot is on, CloudflareInterceptor is kicking in..." }
 
         val flareResponseFallback = serverConfig.flareSolverrAsResponseFallback.value

@@ -24,6 +24,7 @@ import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
+import suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges
 import suwayomi.tachidesk.manga.impl.ChapterDownloadHelper
 import suwayomi.tachidesk.manga.impl.chapter.getChapterDownloadReadyById
 import suwayomi.tachidesk.manga.impl.download.model.DownloadQueueItem
@@ -225,6 +226,22 @@ class Downloader(
                 download.state = Error
                 notify(false, ERROR, download)
             } catch (e: Exception) {
+                // Akatsuki: a Cloudflare check waits for a human, so retrying only repeats the failure. Park this
+                // source's queue as errors; solving the check re-queues failed downloads (CloudflareChallenges).
+                val challenge = CloudflareChallenges.challengeIn(e)
+                if (challenge != null) {
+                    downloadLogger.info { "waiting for a Cloudflare check on ${challenge.host}; paused this source's downloads" }
+                    val message = "Cloudflare check needed for ${challenge.host}"
+                    availableSourceDownloads
+                        .filter { it === download || it.state == Queued || it.state == Error }
+                        .forEach {
+                            it.tries = MAX_RETRIES
+                            it.errorMessage = message
+                            it.state = Error
+                            notify(false, ERROR, it)
+                        }
+                    break
+                }
                 downloadLogger.warn(e) { "failed due to" }
                 download.tries++
                 download.errorMessage = e.message ?: e::class.simpleName
