@@ -138,10 +138,17 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v5
 
+      - name: Find the newest WebUI release
+        id: webui
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "tag=$(gh release view -R Amateur-God/Akatsuki-Reader-WebUI --json tagName --jq .tagName)" >> "$GITHUB_OUTPUT"
+
       - name: Build the server jar
         env:
           ProductBuildType: Stable
           AKATSUKI_VERSION: ${{ steps.version.outputs.tag }}
+          AKATSUKI_WEBUI_TAG: ${{ steps.webui.outputs.tag }}
         run: |
           mkdir -p ~/.gradle
           cp .github/runner-files/ci-gradle.properties ~/.gradle/gradle.properties
