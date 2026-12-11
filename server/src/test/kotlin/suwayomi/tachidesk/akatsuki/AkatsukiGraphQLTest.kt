@@ -91,6 +91,63 @@ class AkatsukiGraphQLTest : GraphQLTest() {
         assertEquals("AVAILABLE", local.dataPath("akatsukiInstallExtensionsForSources", "0", "status"))
     }
 
+    /**
+     * The sources query the app sends, verbatim (AkatsukiSources.refresh with AkatsukiFilters.SELECTION and
+     * AkatsukiSourcePreferences.SELECTION). Validation is static, so this needs no installed source.
+     */
+    @Test
+    fun appSourcesQueryValidates() {
+        val filterLeaf =
+            """
+            __typename
+            ... on HeaderFilter { name }
+            ... on SeparatorFilter { name }
+            ... on SelectFilter { name values selectDefault: default }
+            ... on TextFilter { name textDefault: default }
+            ... on CheckBoxFilter { name checkBoxDefault: default }
+            ... on TriStateFilter { name triStateDefault: default }
+            ... on SortFilter { name values sortDefault: default { index ascending } }
+            """.trimIndent()
+        val preferences =
+            """
+            __typename
+            ... on SwitchPreference { key title summary visible enabled boolValue: currentValue boolDefault: default }
+            ... on CheckBoxPreference { key title summary visible enabled boolValue: currentValue boolDefault: default }
+            ... on EditTextPreference {
+              key title summary visible enabled stringValue: currentValue stringDefault: default dialogTitle dialogMessage text
+            }
+            ... on ListPreference {
+              key title summary visible enabled stringValue: currentValue stringDefault: default entries entryValues
+            }
+            ... on MultiSelectListPreference {
+              key title summary visible enabled listValue: currentValue listDefault: default entries entryValues
+              dialogTitle dialogMessage
+            }
+            """.trimIndent()
+        val response =
+            graphql(
+                """
+                {
+                  sources {
+                    nodes {
+                      id name lang iconUrl supportsLatest isConfigurable isNsfw displayName
+                      filters { $filterLeaf ... on GroupFilter { name filters { $filterLeaf } } }
+                      preferences { $preferences }
+                    }
+                  }
+                }
+                """.trimIndent(),
+            )
+        response.assertNoErrors()
+        // The built-in local source has filters, so the aliased fields are resolved, not only validated.
+        val nodes = response.dataPath("sources", "nodes") as List<*>
+        val local = nodes.map { it as Map<*, *> }.firstOrNull { it["id"] == "0" }
+        if (local != null) {
+            val filters = local["filters"] as List<*>
+            assertTrue(filters.isNotEmpty())
+        }
+    }
+
     @Test
     fun settingsCanBeToggled() {
         val update =
