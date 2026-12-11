@@ -3,6 +3,8 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/Amateur-God/Akatsuki-Reader-Server/akatsuki/deploy/akatsuki-install.sh | sudo bash
 #
+# Without a terminal (automation), pass the login: AKATSUKI_USER=admin AKATSUKI_PASSWORD=secret bash akatsuki-install.sh
+#
 # Installs Java and the libraries the server's browser (KCEF) and FlareSolverr need, downloads the latest
 # Akatsuki server release, and runs it as the `akatsuki-server` systemd service on port 4567. The server
 # downloads, runs and updates FlareSolverr by itself; a daily timer updates the server.
@@ -48,7 +50,11 @@ install -m 0755 /dev/stdin /usr/local/bin/akatsuki-server-update <<'UPDATER'
 set -euo pipefail
 REPO="${AKATSUKI_REPO:-Amateur-God/Akatsuki-Reader-Server}"
 INSTALL_DIR=/opt/akatsuki-server
-release_json="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest")"
+API="${AKATSUKI_GITHUB_API:-https://api.github.com}"
+release_json="$(curl -fsSL "$API/repos/$REPO/releases/latest")" || {
+  echo "Could not read the latest release of $REPO (no release yet, or GitHub rate limit)." >&2
+  exit 1
+}
 tag="$(jq -r .tag_name <<<"$release_json")"
 url="$(jq -r '.assets[] | select(.name | endswith(".jar")) | .browser_download_url' <<<"$release_json" | head -n1)"
 if [[ -z "$url" || "$url" == "null" ]]; then
@@ -75,14 +81,31 @@ UPDATER
 
 if [[ ! -f "$CONF_DIR/env" ]]; then
   echo "==> Login for the server (used by the app and the web UI)"
-  read -r -p "Username [admin]: " AK_USER </dev/tty || true
+  # The values end up on the java command line, so they must be one word without quotes, backslashes or $.
+  valid_login() { [[ -n "$1" && "$1" != *[[:space:]\"\'\\\$\`]* ]]; }
+  AK_USER="${AKATSUKI_USER:-}"
+  AK_PASS="${AKATSUKI_PASSWORD:-}"
+  if [[ -z "$AK_PASS" ]]; then
+    if ! { exec 3</dev/tty; } 2>/dev/null; then
+      echo "No terminal to ask for a login. Re-run with AKATSUKI_USER=... AKATSUKI_PASSWORD=... set." >&2
+      exit 1
+    fi
+    if [[ -z "$AK_USER" ]]; then
+      read -r -p "Username [admin]: " AK_USER <&3 || true
+    fi
+    while true; do
+      read -r -s -p "Password: " AK_PASS <&3 || true
+      echo
+      valid_login "$AK_PASS" && break
+      echo "Use a non-empty password without spaces, quotes, backslashes or \$."
+    done
+    exec 3<&-
+  fi
   AK_USER="${AK_USER:-admin}"
-  while true; do
-    read -r -s -p "Password: " AK_PASS </dev/tty || true
-    echo
-    [[ -n "${AK_PASS:-}" ]] && break
-    echo "The password cannot be empty."
-  done
+  if ! valid_login "$AK_USER" || ! valid_login "$AK_PASS"; then
+    echo "The username and password must not contain spaces, quotes, backslashes or \$." >&2
+    exit 1
+  fi
   umask 077
   cat > "$CONF_DIR/env" <<EOF
 # Settings passed to the server as Java system properties. Only root can read this file.

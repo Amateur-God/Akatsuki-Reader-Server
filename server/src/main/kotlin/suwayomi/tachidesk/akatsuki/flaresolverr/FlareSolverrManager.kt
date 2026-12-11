@@ -67,7 +67,7 @@ object FlareSolverrManager {
     private val currentFile by lazy { File(baseDir, "current") }
     private val logFile by lazy { File(baseDir, "flaresolverr.log") }
 
-    private enum class Platform(
+    internal enum class Platform(
         val assetName: String,
         val executable: String,
     ) {
@@ -75,15 +75,31 @@ object FlareSolverrManager {
         WINDOWS_X64("flaresolverr_windows_x64.zip", "flaresolverr/flaresolverr.exe"),
     }
 
-    private val platform: Platform? by lazy {
-        val os = System.getProperty("os.name").lowercase()
-        val arch = System.getProperty("os.arch").lowercase()
+    private val platform: Platform? by lazy { platformFor(System.getProperty("os.name"), System.getProperty("os.arch")) }
+
+    /** The release binary that runs on this OS and architecture, or null when FlareSolverr ships none. */
+    internal fun platformFor(
+        osName: String,
+        osArch: String,
+    ): Platform? {
+        val os = osName.lowercase()
+        val arch = osArch.lowercase()
         val x64 = arch == "amd64" || arch == "x86_64"
-        when {
+        return when {
             x64 && os.contains("linux") -> Platform.LINUX_X64
             x64 && os.contains("windows") -> Platform.WINDOWS_X64
             else -> null
         }
+    }
+
+    /** Health checks go straight to 127.0.0.1: never through a proxy configured for sources. */
+    private val localClient by lazy {
+        okhttp3.OkHttpClient
+            .Builder()
+            .proxy(java.net.Proxy.NO_PROXY)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .build()
     }
 
     val localUrl: String
@@ -215,7 +231,7 @@ object FlareSolverrManager {
     }
 
     @Serializable
-    private data class GithubAsset(
+    internal data class GithubAsset(
         val name: String,
         @SerialName("browser_download_url") val downloadUrl: String,
         val size: Long = 0,
@@ -223,12 +239,12 @@ object FlareSolverrManager {
     )
 
     @Serializable
-    private data class GithubRelease(
+    internal data class GithubRelease(
         @SerialName("tag_name") val tagName: String,
         val assets: List<GithubAsset>,
     )
 
-    private data class Release(
+    internal data class Release(
         val tagName: String,
         val asset: GithubAsset,
     )
@@ -242,6 +258,14 @@ object FlareSolverrManager {
                     check(response.isSuccessful) { "GitHub returned HTTP ${response.code}" }
                     response.body.string()
                 }
+        return parseRelease(body, platform)
+    }
+
+    /** Picks this platform's asset out of a GitHub "latest release" response. */
+    internal fun parseRelease(
+        body: String,
+        platform: Platform,
+    ): Release {
         val release = json.decodeFromString(GithubRelease.serializer(), body)
         val asset =
             release.assets.firstOrNull { it.name == platform.assetName }
@@ -249,7 +273,11 @@ object FlareSolverrManager {
         return Release(release.tagName, asset)
     }
 
-    private fun versionDir(version: String) = File(baseDir, version.replace(Regex("[^A-Za-z0-9._-]"), "_"))
+    /** A release tag as a directory name: anything that could escape the FlareSolverr folder is replaced. */
+    internal fun safeDirName(version: String): String =
+        version.replace(Regex("[^A-Za-z0-9._-]"), "_").let { if (it.trim('.').isEmpty()) "_" else it }
+
+    private fun versionDir(version: String) = File(baseDir, safeDirName(version))
 
     private fun installedVersion(): String? {
         val version =
@@ -329,7 +357,7 @@ object FlareSolverrManager {
         }
     }
 
-    private fun unzip(
+    internal fun unzip(
         archive: File,
         destination: File,
     ) {
@@ -349,7 +377,7 @@ object FlareSolverrManager {
         }
     }
 
-    private fun sha256(file: File): String {
+    internal fun sha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
             val buffer = ByteArray(1 shl 16)
@@ -420,7 +448,7 @@ object FlareSolverrManager {
 
     private fun isHealthy(): Boolean =
         try {
-            network.client
+            localClient
                 .newCall(GET("$localUrl/health"))
                 .execute()
                 .use { it.isSuccessful }
