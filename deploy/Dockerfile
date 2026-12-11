@@ -6,7 +6,11 @@ RUN apt-get update \
       xvfb libnss3 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 libxkbcommon0 libxcomposite1 \
       libxdamage1 libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2t64 libxshmfence1 tini \
  && rm -rf /var/lib/apt/lists/* \
- && useradd --create-home --uid 1000 akatsuki
+ # The Ubuntu base image already has an "ubuntu" user with UID 1000; free the UID for akatsuki.
+ && (userdel --remove ubuntu 2>/dev/null || true) \
+ && useradd --create-home --uid 1000 akatsuki \
+ # Create the data volume owned by akatsuki; otherwise Docker creates it owned by root and the server cannot write.
+ && install -d -o akatsuki -g akatsuki /home/akatsuki/data
 
 COPY akatsuki-server.jar /opt/akatsuki-server/akatsuki-server.jar
 
