@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -24,6 +25,7 @@ import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
+import suwayomi.tachidesk.akatsuki.DownloadFailures
 import suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges
 import suwayomi.tachidesk.manga.impl.ChapterDownloadHelper
 import suwayomi.tachidesk.manga.impl.chapter.getChapterDownloadReadyById
@@ -58,6 +60,10 @@ class Downloader(
     private val logger = KotlinLogging.logger("${Downloader::class.java.name} source($sourceId)")
 
     private var job: Job? = null
+
+    // Akatsuki: back-off state for this source; reset when a chapter downloads
+    private var rateLimitStrikes = 0
+    private var failedChaptersInARow = 0
     private val availableSourceDownloads
         get() = downloadQueue.filter { it.sourceId == sourceId }
 
@@ -140,6 +146,21 @@ class Downloader(
         logger.debug { "finished" }
     }
 
+    /** Akatsuki: marks this source's remaining downloads as failed so the loop stops trying them. */
+    private fun pauseSource(
+        download: DownloadQueueItem,
+        message: String,
+    ) {
+        availableSourceDownloads
+            .filter { it === download || it.state == Queued || it.state == Error }
+            .forEach {
+                it.tries = MAX_RETRIES
+                it.errorMessage = message
+                it.state = Error
+                notify(false, ERROR, it)
+            }
+    }
+
     private suspend fun run() {
         while (downloadQueue.isNotEmpty() && currentCoroutineContext().isActive) {
             val download =
@@ -208,6 +229,8 @@ class Downloader(
                         }
                     }
                 }
+                rateLimitStrikes = 0
+                failedChaptersInARow = 0
                 finishDownload(downloadLogger, download)
             } catch (e: CancellationException) {
                 downloadLogger.debug { "Downloader was stopped" }
@@ -220,7 +243,7 @@ class Downloader(
                 download.state = Queued
                 notify(false, PAUSED, download)
             } catch (e: EmptyChapterException) {
-                downloadLogger.warn(e) { "failed due to" }
+                downloadLogger.warn { "failed: ${e.message}" }
                 download.tries = MAX_RETRIES
                 download.errorMessage = e.message ?: e::class.simpleName
                 download.state = Error
@@ -239,23 +262,50 @@ class Downloader(
                             "Cloudflare check needed for ${challenge!!.host}"
                         }
                     downloadLogger.info { "$message; paused this source's downloads" }
-                    availableSourceDownloads
-                        .filter { it === download || it.state == Queued || it.state == Error }
-                        .forEach {
-                            it.tries = MAX_RETRIES
-                            it.errorMessage = message
-                            it.state = Error
-                            notify(false, ERROR, it)
-                        }
+                    pauseSource(download, message)
                     break
                 }
-                downloadLogger.warn(e) { "failed due to" }
+                // Akatsuki: a captcha needs someone at a browser (never true on a server), so retrying only repeats it
+                if (DownloadFailures.needsInteraction(e)) {
+                    val message = "Source wants a captcha solved, which the server cannot show; retry the downloads later"
+                    downloadLogger.info { "$message; paused this source's downloads" }
+                    pauseSource(download, message)
+                    break
+                }
+                // Akatsuki: the source asked us to slow down, so wait before the next try
+                if (DownloadFailures.isRateLimited(e)) {
+                    rateLimitStrikes++
+                    if (rateLimitStrikes > DownloadFailures.RATE_LIMIT_STRIKES_LIMIT) {
+                        val message = "Source keeps rate limiting this server (HTTP 429); retry the downloads later"
+                        downloadLogger.info { "$message; paused this source's downloads" }
+                        pauseSource(download, message)
+                        break
+                    }
+                    val wait = DownloadFailures.rateLimitWait(rateLimitStrikes)
+                    downloadLogger.info { "rate limited by source (HTTP 429); waiting $wait before the next download" }
+                    download.errorMessage = "Rate limited by source, retrying in $wait"
+                    download.state = Queued
+                    notify(false, PROGRESS, download)
+                    delay(wait)
+                    continue
+                }
+                // Akatsuki: one line per failure; the stack trace only at debug level
+                downloadLogger.warn { "failed (try ${download.tries + 1}/$MAX_RETRIES): ${DownloadFailures.summary(e)}" }
+                downloadLogger.debug(e) { "failure details" }
                 download.tries++
                 download.errorMessage = e.message ?: e::class.simpleName
                 download.state = Queued
                 if (download.tries >= MAX_RETRIES) {
                     download.state = Error
                     notify(false, ERROR, download)
+                    // Akatsuki: when chapter after chapter fails, the source is down; stop instead of trying them all
+                    failedChaptersInARow++
+                    if (failedChaptersInARow >= DownloadFailures.FAILED_CHAPTERS_LIMIT) {
+                        val message = "$failedChaptersInARow chapters failed in a row (${DownloadFailures.summary(e)})"
+                        downloadLogger.info { "$message; paused this source's downloads" }
+                        pauseSource(download, message)
+                        break
+                    }
                 }
             }
         }

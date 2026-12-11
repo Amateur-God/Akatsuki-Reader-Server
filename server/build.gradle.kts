@@ -150,16 +150,19 @@ buildConfig {
 
     fun quoteWrap(obj: Any): String = """"$obj""""
 
-    buildConfigField("String", "NAME", quoteWrap(rootProject.name))
+    buildConfigField("String", "NAME", quoteWrap("Akatsuki-Reader-Server"))
     buildConfigField("String", "VERSION", quoteWrap(getTachideskVersion()))
     buildConfigField("String", "REVISION", quoteWrap(getTachideskRevision()))
     buildConfigField("String", "BUILD_TYPE", quoteWrap(if (System.getenv("ProductBuildType") == "Stable") "Stable" else "Preview"))
     buildConfigField("long", "BUILD_TIME", Instant.now().epochSecond.toString())
 
+    // Akatsuki: the release tag CI publishes (v2.4.N-akatsuki.M), used by the update check
+    buildConfigField("String", "AKATSUKI_RELEASE", quoteWrap(System.getenv("AKATSUKI_VERSION") ?: "dev"))
+
     buildConfigField("String", "WEBUI_TAG", quoteWrap(webUIRevisionTag))
 
-    buildConfigField("String", "GITHUB", quoteWrap("https://github.com/Suwayomi/Suwayomi-Server"))
-    buildConfigField("String", "DISCORD", quoteWrap("https://discord.gg/DDZdqZWaHA"))
+    buildConfigField("String", "GITHUB", quoteWrap("https://github.com/Amateur-God/Akatsuki-Reader-Server"))
+    buildConfigField("String", "DISCORD", quoteWrap("https://github.com/Amateur-God/Akatsuki-Reader-Server/issues"))
     buildConfigField("String", "JCEF_VERSION", quoteWrap(libs.versions.jcef.get()))
     buildConfigField("String", "JCEF_JBR_RELEASE", quoteWrap(webviewJbrRelease))
 }
