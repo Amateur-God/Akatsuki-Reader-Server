@@ -12,7 +12,9 @@ const val MainClass = "suwayomi.tachidesk.MainKt"
 // should be bumped with each stable release
 val getTachideskVersion = { "v2.4.${getCommitCount()}" }
 
-val webUIRevisionTag = "r3518"
+// Akatsuki: the bundled WebUI is the newest Akatsuki-Reader-WebUI release, which CI passes in AKATSUKI_WEBUI_TAG.
+// Set it by hand for a local build, e.g. AKATSUKI_WEBUI_TAG=r3519 ./gradlew :server:downloadWebUI
+val webUIRevisionTag = System.getenv("AKATSUKI_WEBUI_TAG")?.takeIf { it.isNotBlank() } ?: "r3519"
 
 val webviewJbrRelease = "jbr-release-25.0.4b508.27"
 

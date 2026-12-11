@@ -25,12 +25,13 @@ enum class WebUIFlavor(
     val latestReleaseInfoUrl: String,
     val baseFileName: String,
 ) {
+    // Akatsuki: the Akatsuki Reader WebUI, a Suwayomi-WebUI fork
     WEBUI(
         "WebUI",
-        "https://github.com/Suwayomi/Suwayomi-WebUI-preview",
-        "https://raw.githubusercontent.com/Suwayomi/Suwayomi-WebUI/master/versionToServerVersionMapping.json",
-        "https://api.github.com/repos/Suwayomi/Suwayomi-WebUI-preview/releases/latest",
-        "Suwayomi-WebUI",
+        "https://github.com/Amateur-God/Akatsuki-Reader-WebUI",
+        "https://raw.githubusercontent.com/Amateur-God/Akatsuki-Reader-WebUI/akatsuki/versionToServerVersionMapping.json",
+        "https://api.github.com/repos/Amateur-God/Akatsuki-Reader-WebUI/releases/latest",
+        "Akatsuki-WebUI",
     ),
 
     VUI(
