@@ -36,4 +36,30 @@ class CloudflareChallengesTest {
         CloudflareChallenges.dismiss(host)
         assertFalse(CloudflareChallenges.recentlyNeedsHuman(host, now))
     }
+
+    @Test
+    fun tellsABlockPageFromAChallenge() {
+        val block =
+            """<title>Attention Required! | Cloudflare</title><div id="cf-error-details">""" +
+                """<h1 data-translate="block_headline">Sorry, you have been blocked</h1>"""
+        val challenge =
+            """<title>Just a moment...</title><script src="/cdn-cgi/challenge-platform/h/b/orchestrate"></script>"""
+        assertTrue(CloudflareChallenges.isBlockPage(block))
+        assertFalse(CloudflareChallenges.isBlockPage(challenge))
+        assertFalse(CloudflareChallenges.isBlockPage("<html>ok</html>"))
+    }
+
+    @Test
+    fun aBlockSkipsTheHostForAnHourAndIsNotAChallenge() {
+        val blocked = CloudflareChallenges.blocked(host)
+        val now = Instant.now().epochSecond
+        assertTrue(CloudflareChallenges.isBlocked(host, now))
+        assertFalse(CloudflareChallenges.isBlocked(host, now + 61 * 60))
+        assertFalse(host in CloudflareChallenges.pending.value)
+        assertEquals(blocked, CloudflareChallenges.blockedIn(IOException("wrapped", blocked)))
+        assertNull(CloudflareChallenges.challengeIn(blocked))
+        assertFalse(blocked.message!!.contains("AKATSUKI_CF_CHALLENGE"))
+        CloudflareChallenges.passed(host)
+        assertFalse(CloudflareChallenges.isBlocked(host, now))
+    }
 }

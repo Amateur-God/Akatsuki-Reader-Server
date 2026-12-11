@@ -228,10 +228,17 @@ class Downloader(
             } catch (e: Exception) {
                 // Akatsuki: a Cloudflare check waits for a human, so retrying only repeats the failure. Park this
                 // source's queue as errors; solving the check re-queues failed downloads (CloudflareChallenges).
+                // Akatsuki: a block page gets the same treatment, but nothing re-queues it: the user retries later.
                 val challenge = CloudflareChallenges.challengeIn(e)
-                if (challenge != null) {
-                    downloadLogger.info { "waiting for a Cloudflare check on ${challenge.host}; paused this source's downloads" }
-                    val message = "Cloudflare check needed for ${challenge.host}"
+                val block = CloudflareChallenges.blockedIn(e)
+                if (challenge != null || block != null) {
+                    val message =
+                        if (block != null) {
+                            "${block.host} has blocked this server"
+                        } else {
+                            "Cloudflare check needed for ${challenge!!.host}"
+                        }
+                    downloadLogger.info { "$message; paused this source's downloads" }
                     availableSourceDownloads
                         .filter { it === download || it.state == Queued || it.state == Error }
                         .forEach {

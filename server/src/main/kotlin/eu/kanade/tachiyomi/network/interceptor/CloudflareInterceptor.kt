@@ -45,6 +45,14 @@ class CloudflareInterceptor(
 
         logger.trace { "CloudflareInterceptor is being used." }
 
+        // Akatsuki: the site blocked this server recently; don't hit it (or FlareSolverr) again until the back-off ends.
+        if (suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges
+                .isBlocked(originalRequest.url.host)
+        ) {
+            throw suwayomi.tachidesk.akatsuki.cloudflare
+                .CloudflareBlockedException(originalRequest.url.host)
+        }
+
         val originalResponse = chain.proceed(originalRequest)
 
         // Check if Cloudflare anti-bot is on
@@ -52,6 +60,16 @@ class CloudflareInterceptor(
             suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges
                 .passed(originalRequest.url.host)
             return originalResponse
+        }
+
+        // Akatsuki: a block page has nothing to solve, so skip FlareSolverr and the human check.
+        if (originalResponse.code == 403 &&
+            suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges
+                .isBlockPage(originalResponse.peekBody(BLOCK_PAGE_PEEK_BYTES).string())
+        ) {
+            originalResponse.close()
+            throw suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges
+                .blocked(originalRequest.url.host)
         }
 
         if (!serverConfig.flareSolverrEnabled.value) {
@@ -211,6 +229,7 @@ class CloudflareInterceptor(
 
     companion object {
         private val ERROR_CODES = listOf(403, 503)
+        private const val BLOCK_PAGE_PEEK_BYTES = 64 * 1024L
         private val SERVER_CHECK = arrayOf("cloudflare-nginx", "cloudflare")
         val COOKIE_NAMES = listOf("cf_clearance")
         private val CHROME_IMAGE_TEMPLATE_REGEX = Regex("""<title>(.*?) \(\d+×\d+\)</title>""")

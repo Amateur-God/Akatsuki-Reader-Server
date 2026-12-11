@@ -32,6 +32,16 @@ class CloudflareChallengeRequiredException(
     cause: Throwable? = null,
 ) : IOException("$CLOUDFLARE_CHALLENGE_MARKER url=$url", cause)
 
+/**
+ * Cloudflare refused the server outright ("Sorry, you have been blocked", error 1020 and the like). Unlike a challenge
+ * there is nothing for FlareSolverr or a human to solve, so the message has no [CLOUDFLARE_CHALLENGE_MARKER].
+ */
+class CloudflareBlockedException(
+    val host: String,
+) : IOException(
+        "$host has blocked this server (Cloudflare \"Sorry, you have been blocked\"). Nothing to solve; try again later or use another network.",
+    )
+
 data class PendingCloudflareChallenge(
     val host: String,
     val url: String,
@@ -99,8 +109,48 @@ object CloudflareChallenges {
 
     private const val SOLVER_BACKOFF_SECONDS = 10 * 60L
 
+    /** Hosts that blocked the server, with the epoch second they did. */
+    private val blockedHosts = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** True for Cloudflare's block page, as opposed to its "Just a moment..." challenge. */
+    fun isBlockPage(body: String): Boolean =
+        BLOCK_MARKERS.any { body.contains(it, ignoreCase = true) } &&
+            CHALLENGE_MARKERS.none { body.contains(it, ignoreCase = true) }
+
+    private val BLOCK_MARKERS =
+        listOf("Sorry, you have been blocked", "data-translate=\"block_headline\"", "cf-error-details")
+    private val CHALLENGE_MARKERS = listOf("challenge-platform", "cf-chl", "Just a moment...")
+
+    /** Records that [host] blocked the server and builds the exception to throw. Logs once per block. */
+    fun blocked(host: String): CloudflareBlockedException {
+        // Called only for a real block page, so the hour runs from the latest one; logs once an hour at most.
+        blockedHosts.put(host, Instant.now().epochSecond)
+        logger.warn { "$host has blocked this server (Cloudflare block page); not retrying it for an hour" }
+        // A block is not a challenge: keep it off the app's "solve this" list.
+        dismiss(host)
+        return CloudflareBlockedException(host)
+    }
+
+    /** True while [host] blocked the server less than [BLOCK_BACKOFF_SECONDS] ago: skip the request entirely. */
+    fun isBlocked(
+        host: String,
+        now: Long = Instant.now().epochSecond,
+    ): Boolean {
+        val since = blockedHosts[host] ?: return false
+        return now - since < BLOCK_BACKOFF_SECONDS
+    }
+
+    fun blockedIn(error: Throwable): CloudflareBlockedException? =
+        generateSequence(error) { it.cause.takeIf { cause -> cause !== it } }
+            .take(16)
+            .filterIsInstance<CloudflareBlockedException>()
+            .firstOrNull()
+
+    private const val BLOCK_BACKOFF_SECONDS = 60 * 60L
+
     /** Called when a request to [host] gets through without a challenge. Cheap when nothing is pending. */
     fun passed(host: String) {
+        if (blockedHosts.remove(host) != null) logger.info { "$host no longer blocks this server" }
         if (host !in pendingFlow.value) return
         markSolved(host)
     }
