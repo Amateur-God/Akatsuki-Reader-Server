@@ -13,6 +13,7 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import suwayomi.tachidesk.akatsuki.AkatsukiSettings
+import suwayomi.tachidesk.akatsuki.ExtensionsForSources
 import suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges
 import suwayomi.tachidesk.akatsuki.flaresolverr.FlareSolverrManager
 import suwayomi.tachidesk.graphql.directives.RequireAuth
@@ -103,4 +104,23 @@ class AkatsukiMutation {
         CloudflareChallenges.dismiss(host)
         return true
     }
+
+    data class AkatsukiSourceExtensionResult(
+        val sourceId: Long,
+        val status: ExtensionsForSources.Status,
+        val extensionName: String?,
+    )
+
+    /**
+     * Installs the extensions that provide the given source ids, using the server's extension repositories.
+     * The app calls this when it moves a library restored from a backup onto the server.
+     */
+    @RequireAuth
+    @RequirePermissions(UserPermission.INSTALL_EXTENSIONS)
+    fun akatsukiInstallExtensionsForSources(sourceIds: List<Long>): CompletableFuture<List<AkatsukiSourceExtensionResult>> =
+        future {
+            ExtensionsForSources.install(sourceIds).map {
+                AkatsukiSourceExtensionResult(it.sourceId, it.status, it.extensionName)
+            }
+        }
 }
