@@ -23,11 +23,18 @@ curl -fsSL https://raw.githubusercontent.com/Amateur-God/Akatsuki-Reader-Server/
 
 The script:
 - installs Java 21 and the libraries the browser needs;
+- asks which user and group to run the server as (default `akatsuki:akatsuki`). To keep downloads on a shared
+  media drive, pick the group that owns it, for example `media`;
 - asks for a login;
 - runs the server as the `akatsuki-server` service on port 4567;
 - adds a daily update timer.
 
 FlareSolverr installs and updates itself. Logs: `journalctl -u akatsuki-server -f`.
+
+Re-running the script keeps the earlier user and group. To change them, run it with
+`AKATSUKI_SERVICE_USER=... AKATSUKI_SERVICE_GROUP=...`; the data folder is handed over to the new owner. A downloads
+folder set in the web UI (Settings → Downloads) must be writable by that user or group. Check it with
+`sudo -u <user> touch <folder>/test`.
 
 Docker, or any non-x86 machine: see `deploy/docker-compose.yml`.
 

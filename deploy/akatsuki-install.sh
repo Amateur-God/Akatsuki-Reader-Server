@@ -5,6 +5,11 @@
 #
 # Without a terminal (automation), pass the login: AKATSUKI_USER=admin AKATSUKI_PASSWORD=secret bash akatsuki-install.sh
 #
+# The server runs as a system user and group you choose when installing (default akatsuki:akatsuki). Pick a
+# group that can write to your media folders (for example `media`) so downloads can go there. Without a
+# terminal, pass them as AKATSUKI_SERVICE_USER=... AKATSUKI_SERVICE_GROUP=... Re-runs keep the earlier choice
+# unless these are set.
+#
 # Installs Java and the libraries the server's browser (KCEF) and FlareSolverr need, downloads the latest
 # Akatsuki server release, and runs it as the `akatsuki-server` systemd service on port 4567. The server
 # downloads, runs and updates FlareSolverr by itself; a daily timer updates the server.
@@ -15,7 +20,7 @@ REPO="${AKATSUKI_REPO:-Amateur-God/Akatsuki-Reader-Server}"
 INSTALL_DIR=/opt/akatsuki-server
 DATA_DIR=/var/lib/akatsuki-server
 CONF_DIR=/etc/akatsuki-server
-SERVICE_USER=akatsuki
+INSTALL_CONF="$CONF_DIR/install.conf"
 PORT="${AKATSUKI_PORT:-4567}"
 
 if [[ $EUID -ne 0 ]]; then
@@ -38,10 +43,72 @@ apt-get install -y -qq --no-install-recommends \
   libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 \
   libxdamage1 libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2 libxshmfence1
 
-echo "==> Creating user and folders"
-id -u "$SERVICE_USER" >/dev/null 2>&1 || useradd --system --home "$DATA_DIR" --shell /usr/sbin/nologin "$SERVICE_USER"
-install -d -o "$SERVICE_USER" -g "$SERVICE_USER" "$DATA_DIR"
+# A terminal to ask questions on, also when the script itself is piped into bash. None in automation.
+HAVE_TTY=false
+if { exec 3</dev/tty; } 2>/dev/null; then HAVE_TTY=true; fi
+
+valid_name() { [[ "$1" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; }
+
+echo "==> Service user and group"
 install -d "$INSTALL_DIR" "$CONF_DIR"
+PREV_USER="" PREV_GROUP=""
+if [[ -f "$INSTALL_CONF" ]]; then
+  PREV_USER="$(sed -n 's/^SERVICE_USER=//p' "$INSTALL_CONF")"
+  PREV_GROUP="$(sed -n 's/^SERVICE_GROUP=//p' "$INSTALL_CONF")"
+fi
+SERVICE_USER="${AKATSUKI_SERVICE_USER:-}"
+SERVICE_GROUP="${AKATSUKI_SERVICE_GROUP:-}"
+if [[ -z "$SERVICE_USER" && -n "$PREV_USER" ]]; then
+  SERVICE_USER="$PREV_USER"
+  SERVICE_GROUP="${SERVICE_GROUP:-$PREV_GROUP}"
+  echo "Keeping $SERVICE_USER:$SERVICE_GROUP (set AKATSUKI_SERVICE_USER / AKATSUKI_SERVICE_GROUP to change it)"
+fi
+if [[ -z "$SERVICE_USER" ]] && $HAVE_TTY; then
+  echo "The server runs as this user. It is created if it does not exist."
+  while true; do
+    read -r -p "Service user [akatsuki]: " SERVICE_USER <&3 || true
+    SERVICE_USER="${SERVICE_USER:-akatsuki}"
+    valid_name "$SERVICE_USER" && break
+    echo "Use a Linux user name: lowercase letters, digits, - and _, starting with a letter or _."
+  done
+fi
+SERVICE_USER="${SERVICE_USER:-akatsuki}"
+if [[ -z "$SERVICE_GROUP" ]] && $HAVE_TTY; then
+  echo "Downloads and other files the server creates belong to this group. Choose one that can write to"
+  echo "where you want downloads to go (for example the group that owns your media folders)."
+  default_group="$SERVICE_USER"
+  if id -u "$SERVICE_USER" >/dev/null 2>&1; then default_group="$(id -gn "$SERVICE_USER")"; fi
+  while true; do
+    read -r -p "Service group [$default_group]: " SERVICE_GROUP <&3 || true
+    SERVICE_GROUP="${SERVICE_GROUP:-$default_group}"
+    valid_name "$SERVICE_GROUP" && break
+    echo "Use a Linux group name: lowercase letters, digits, - and _, starting with a letter or _."
+  done
+fi
+SERVICE_GROUP="${SERVICE_GROUP:-$SERVICE_USER}"
+if ! valid_name "$SERVICE_USER" || ! valid_name "$SERVICE_GROUP"; then
+  echo "Invalid service user or group name: $SERVICE_USER:$SERVICE_GROUP" >&2
+  exit 1
+fi
+if [[ "$SERVICE_USER" == root ]]; then
+  echo "Refusing to run the server as root; choose another user." >&2
+  exit 1
+fi
+
+echo "==> Creating user and folders"
+getent group "$SERVICE_GROUP" >/dev/null || groupadd --system "$SERVICE_GROUP"
+if id -u "$SERVICE_USER" >/dev/null 2>&1; then
+  # An existing user keeps its own groups and also joins the service group.
+  [[ "$(id -gn "$SERVICE_USER")" == "$SERVICE_GROUP" ]] || usermod -aG "$SERVICE_GROUP" "$SERVICE_USER"
+else
+  useradd --system --home "$DATA_DIR" --shell /usr/sbin/nologin --gid "$SERVICE_GROUP" "$SERVICE_USER"
+fi
+if [[ -d "$DATA_DIR" && "$(stat -c %U:%G "$DATA_DIR")" != "$SERVICE_USER:$SERVICE_GROUP" ]]; then
+  echo "Giving $DATA_DIR to $SERVICE_USER:$SERVICE_GROUP"
+  chown -R "$SERVICE_USER:$SERVICE_GROUP" "$DATA_DIR"
+fi
+install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" "$DATA_DIR"
+printf 'SERVICE_USER=%s\nSERVICE_GROUP=%s\n' "$SERVICE_USER" "$SERVICE_GROUP" > "$INSTALL_CONF"
 
 echo "==> Installing the updater"
 install -m 0755 /dev/stdin /usr/local/bin/akatsuki-server-update <<'UPDATER'
@@ -86,7 +153,7 @@ if [[ ! -f "$CONF_DIR/env" ]]; then
   AK_USER="${AKATSUKI_USER:-}"
   AK_PASS="${AKATSUKI_PASSWORD:-}"
   if [[ -z "$AK_PASS" ]]; then
-    if ! { exec 3</dev/tty; } 2>/dev/null; then
+    if ! $HAVE_TTY; then
       echo "No terminal to ask for a login. Re-run with AKATSUKI_USER=... AKATSUKI_PASSWORD=... set." >&2
       exit 1
     fi
@@ -99,7 +166,6 @@ if [[ ! -f "$CONF_DIR/env" ]]; then
       valid_login "$AK_PASS" && break
       echo "Use a non-empty password without spaces, quotes, backslashes or \$."
     done
-    exec 3<&-
   fi
   AK_USER="${AK_USER:-admin}"
   if ! valid_login "$AK_USER" || ! valid_login "$AK_PASS"; then
@@ -122,7 +188,9 @@ Wants=network-online.target
 
 [Service]
 User=$SERVICE_USER
-Group=$SERVICE_USER
+Group=$SERVICE_GROUP
+# Files the server creates stay writable for the group (shared media folders).
+UMask=0002
 EnvironmentFile=$CONF_DIR/env
 WorkingDirectory=$DATA_DIR
 # A virtual display for the server's browser and FlareSolverr's Chromium.
@@ -166,8 +234,12 @@ systemctl enable --now akatsuki-server-update.timer
 systemctl enable akatsuki-server
 systemctl restart akatsuki-server
 
+if $HAVE_TTY; then exec 3<&-; fi
+
 ip_addr="$(hostname -I 2>/dev/null | awk '{print $1}')"
 echo
 echo "Akatsuki Reader Server is starting on http://${ip_addr:-<server-ip>}:$PORT"
 echo "In the app: Browse → Akatsuki Server → settings, enter that address and your login."
 echo "Logs: journalctl -u akatsuki-server -f"
+echo "The server runs as $SERVICE_USER:$SERVICE_GROUP. A downloads folder (web UI: Settings → Downloads) must be"
+echo "writable by that user or group; check with: sudo -u $SERVICE_USER touch <folder>/test"
