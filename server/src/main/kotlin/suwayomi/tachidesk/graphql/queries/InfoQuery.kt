@@ -31,7 +31,8 @@ class InfoQuery {
     fun aboutServer(): AboutServerPayload =
         AboutServerPayload(
             BuildConfig.NAME,
-            BuildConfig.VERSION,
+            // Akatsuki: show the release tag
+            BuildConfig.AKATSUKI_RELEASE,
             BuildConfig.REVISION,
             BuildConfig.BUILD_TYPE,
             BuildConfig.BUILD_TIME,

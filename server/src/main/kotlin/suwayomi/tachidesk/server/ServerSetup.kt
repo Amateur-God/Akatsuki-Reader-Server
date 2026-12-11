@@ -214,7 +214,7 @@ fun applicationSetup() {
     setLogLevelFor("org.eclipse.jetty", Level.OFF)
     setLogLevelFor("com.zaxxer.hikari", Level.WARN)
 
-    logger.info { "Running Suwayomi-Server ${BuildConfig.VERSION}" }
+    logger.info { "Running Akatsuki-Reader-Server ${BuildConfig.AKATSUKI_RELEASE} (${BuildConfig.VERSION})" }
 
     logger.debug {
         "Loaded config:\n" +

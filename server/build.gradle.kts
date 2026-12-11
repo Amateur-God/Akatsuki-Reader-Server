@@ -156,8 +156,9 @@ buildConfig {
     buildConfigField("String", "BUILD_TYPE", quoteWrap(if (System.getenv("ProductBuildType") == "Stable") "Stable" else "Preview"))
     buildConfigField("long", "BUILD_TIME", Instant.now().epochSecond.toString())
 
-    // Akatsuki: the release tag CI publishes (v2.4.N-akatsuki.M), used by the update check
-    buildConfigField("String", "AKATSUKI_RELEASE", quoteWrap(System.getenv("AKATSUKI_VERSION") ?: "dev"))
+    // Akatsuki: the release tag CI publishes (v2.4.N-akatsuki.M), shown as the server's version. VERSION stays
+    // numeric: extensions (AppInfo) and the WebUI compatibility check parse it.
+    buildConfigField("String", "AKATSUKI_RELEASE", quoteWrap(System.getenv("AKATSUKI_VERSION") ?: "${getTachideskVersion()}-dev"))
 
     buildConfigField("String", "WEBUI_TAG", quoteWrap(webUIRevisionTag))
 

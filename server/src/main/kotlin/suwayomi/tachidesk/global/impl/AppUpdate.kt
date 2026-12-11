@@ -6,7 +6,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import suwayomi.tachidesk.manga.impl.util.network.await
-import suwayomi.tachidesk.server.generated.BuildConfig
 import uy.kohesive.injekt.injectLazy
 
 /*
@@ -40,31 +39,14 @@ object AppUpdate {
                         .body
                         .string(),
                 ).jsonObject
+        // The WebUI shows an update when this tag differs from the server's version, which is our release tag
         val update =
-            updateFor(
-                latestTag = latest["tag_name"]!!.jsonPrimitive.content,
-                latestUrl = latest["html_url"]!!.jsonPrimitive.content,
-                installedRelease = BuildConfig.AKATSUKI_RELEASE,
-                installedVersion = BuildConfig.VERSION,
+            UpdateDataClass(
+                "Stable",
+                latest["tag_name"]!!.jsonPrimitive.content,
+                latest["html_url"]!!.jsonPrimitive.content,
             )
         // The WebUI picks the entry whose channel matches the build type, so answer for both
-        return listOf(update.copy(channel = "Stable"), update.copy(channel = "Preview"))
+        return listOf(update, update.copy(channel = "Preview"))
     }
-
-    /**
-     * The WebUI shows an update when the reported tag differs from the server's version string
-     * (v2.4.<commit count>), which never matches a release tag. So report the installed version
-     * itself when the installed release is the latest.
-     */
-    fun updateFor(
-        latestTag: String,
-        latestUrl: String,
-        installedRelease: String,
-        installedVersion: String,
-    ): UpdateDataClass =
-        if (latestTag == installedRelease) {
-            UpdateDataClass("Stable", installedVersion, latestUrl)
-        } else {
-            UpdateDataClass("Stable", latestTag, latestUrl)
-        }
 }

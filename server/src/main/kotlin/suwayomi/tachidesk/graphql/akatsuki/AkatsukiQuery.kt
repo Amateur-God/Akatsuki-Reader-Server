@@ -78,7 +78,7 @@ class AkatsukiQuery {
         AkatsukiCapabilities(
             fork = "akatsuki",
             apiVersion = AKATSUKI_API_VERSION,
-            serverVersion = BuildConfig.VERSION,
+            serverVersion = BuildConfig.AKATSUKI_RELEASE,
             features =
                 listOf(
                     "download-all-on-library-add",
