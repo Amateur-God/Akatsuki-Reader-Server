@@ -53,7 +53,12 @@ object LibraryAddDownloader {
         scope.launch {
             mangaIds.forEach { mangaId ->
                 try {
-                    val chapters = Chapter.getChapterList(mangaId, onlineFetch = false)
+                    // A manga the app added before anyone opened it here has no chapters yet (its details are only
+                    // fetched later, in the background): fetch them now, or there is nothing to queue.
+                    val chapters =
+                        Chapter.getChapterList(mangaId, onlineFetch = false).ifEmpty {
+                            Chapter.getChapterList(mangaId, onlineFetch = true)
+                        }
                     // oldest first, so reading can start while the rest downloads
                     val chapterIds = chapters.sortedBy { it.index }.map { it.id }
                     // the backlog feeds them to the queue a few at a time; the whole library at once froze the web UI
