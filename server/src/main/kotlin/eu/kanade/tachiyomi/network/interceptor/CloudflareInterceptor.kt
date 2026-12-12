@@ -93,7 +93,10 @@ class CloudflareInterceptor(
 
         return try {
             originalResponse.close()
-            resolveCloudflare(chain, originalRequest, originalResponse, flareResponseFallback)
+            // Akatsuki: shown in the app's "Bypassing Cloudflare" banner while it runs.
+            suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges.bypassing(originalRequest.url.host) {
+                resolveCloudflare(chain, originalRequest, originalResponse, flareResponseFallback)
+            }
         } catch (e: Exception) {
             // Because OkHttp's enqueue only handles IOExceptions, wrap the exception so that we don't crash the entire app
             throw suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges

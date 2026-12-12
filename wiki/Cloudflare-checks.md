@@ -16,6 +16,11 @@ In the WebUI banner:
 - **Done** tells the server you solved it, if it hasn't noticed by itself.
 - **Dismiss** hides it until the site asks again.
 
+While FlareSolverr works on a site for something the app asked for, the app shows its **Bypassing Cloudflare via
+FlareSolverr** banner with the site's name (when **Settings → Advanced → Network → Cloudflare bypass banner** is on).
+The app's own Cloudflare settings (popup, FlareSolverr address) don't apply to server sources: the server's checks
+always open in the app.
+
 ## "has blocked this server"
 
 That's a different thing: Cloudflare refused the server's IP outright ("Sorry, you have been blocked"). There is

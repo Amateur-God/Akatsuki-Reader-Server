@@ -120,6 +120,7 @@ class AkatsukiQuery {
                     "manga-by-url",
                     "sync-host",
                     "sync-v2",
+                    "cloudflare-bypass-status",
                     "server-update",
                 ),
         )
@@ -143,6 +144,10 @@ class AkatsukiQuery {
         CloudflareChallenges.pending.value.values
             .sortedBy { it.since }
             .map { it.toType() }
+
+    /** Hosts the server is getting past Cloudflare for right now (with FlareSolverr). */
+    @RequireAuth
+    fun akatsukiCloudflareBypasses(): List<String> = CloudflareChallenges.activeBypasses()
 
     /**
      * True when the server holds a Cloudflare clearance cookie for [url]'s host.

@@ -59,6 +59,24 @@ object CloudflareChallenges {
     private val pendingFlow = MutableStateFlow<Map<String, PendingCloudflareChallenge>>(emptyMap())
     val pending: StateFlow<Map<String, PendingCloudflareChallenge>> = pendingFlow.asStateFlow()
 
+    /** Hosts FlareSolverr is getting past right now, with how many requests wait on each. */
+    private val bypassing = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    /** Runs [block] (a FlareSolverr bypass for [host]) while the app and web UI can see it in [activeBypasses]. */
+    fun <T> bypassing(
+        host: String,
+        block: () -> T,
+    ): T {
+        bypassing.merge(host, 1, Int::plus)
+        try {
+            return block()
+        } finally {
+            bypassing.computeIfPresent(host) { _, count -> if (count <= 1) null else count - 1 }
+        }
+    }
+
+    fun activeBypasses(): List<String> = bypassing.keys.sorted()
+
     /** Records the failure and builds the exception the interceptor throws. */
     fun challengeRequired(
         request: Request,

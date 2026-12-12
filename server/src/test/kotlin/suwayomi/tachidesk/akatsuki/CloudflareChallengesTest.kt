@@ -19,6 +19,19 @@ class CloudflareChallengesTest {
     fun cleanUp() = CloudflareChallenges.dismiss(host)
 
     @Test
+    fun bypassesAreListedWhileTheyRun() {
+        val seen =
+            CloudflareChallenges.bypassing("bypass.example") {
+                CloudflareChallenges.bypassing("bypass.example") { CloudflareChallenges.activeBypasses() } +
+                    CloudflareChallenges.activeBypasses()
+            }
+        assertEquals(listOf("bypass.example", "bypass.example"), seen)
+        assertFalse("bypass.example" in CloudflareChallenges.activeBypasses())
+        runCatching { CloudflareChallenges.bypassing("bypass.example") { error("FlareSolverr failed") } }
+        assertTrue(CloudflareChallenges.activeBypasses().isEmpty())
+    }
+
+    @Test
     fun findsTheChallengeInsideAnExtensionsWrapper() {
         val challenge = CloudflareChallengeRequiredException("https://$host/", host)
         val wrapped = IOException("AKATSUKI_CF_CHALLENGE url=https://$host/", challenge)
