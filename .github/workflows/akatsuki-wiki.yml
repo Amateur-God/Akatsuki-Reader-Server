@@ -1,0 +1,49 @@
+# Akatsuki fork: publishes wiki/ to this repository's GitHub wiki.
+#
+# The wiki is edited here, in wiki/, and every push that changes it replaces the wiki's pages. Pages edited on GitHub
+# are overwritten, so edit them here. One-time setup: enable the wiki (Settings → General → Features → Wikis) and
+# create any first page on GitHub, which makes the wiki's git repository exist.
+name: Akatsuki wiki
+
+on:
+  push:
+    branches: [akatsuki]
+    paths: ["wiki/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: akatsuki-wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Publish wiki/ to the wiki
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git"
+          if ! git clone --quiet --depth 1 "$url" wiki-repo 2>/dev/null; then
+            echo "::error::The wiki has no git repository yet. Enable it (Settings → General → Features → Wikis), create any first page on GitHub, then re-run this workflow."
+            exit 1
+          fi
+          # Replace every page with the ones in wiki/, so pages removed here go away there too
+          find wiki-repo -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -r wiki/. wiki-repo/
+          cd wiki-repo
+          git config user.name "akatsuki-wiki[bot]"
+          git config user.email "akatsuki-wiki@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "The wiki is already up to date"
+            exit 0
+          fi
+          git commit --quiet -m "Update from ${GITHUB_REPOSITORY}@${GITHUB_SHA::8}"
+          git push --quiet origin HEAD
+          echo "Published $(ls ../wiki | wc -l) pages to https://github.com/${GITHUB_REPOSITORY}/wiki"

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <filter id="crimson-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="12" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="#09090B" />
+  <g filter="url(#crimson-glow)">
+    <path d="M 142 292 A 120 120 0 1 1 155 322" fill="none" stroke="#FF1018" stroke-width="26" stroke-linecap="round" />
+    <polygon points="48,292 156,282 268,292 156,302" fill="#FF1018" />
+    <polygon points="104,316 156,311 208,316 156,321" fill="#FF1018" />
+  </g>
+</svg>
