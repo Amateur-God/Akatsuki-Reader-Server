@@ -482,6 +482,10 @@ fun applicationSetup() {
 
     SyncManager.scheduleSyncTask()
 
+    // Akatsuki: the VPN takes over the SOCKS proxy before the server's browser reads it
+    suwayomi.tachidesk.akatsuki.vpn.VpnManager
+        .init()
+
     // asynchronously initialize CEF
     GlobalScope.launch {
         CEFManager.init()

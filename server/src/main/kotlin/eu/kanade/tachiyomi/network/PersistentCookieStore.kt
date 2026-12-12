@@ -85,6 +85,15 @@ class PersistentCookieStore(
             wasNotEmpty
         }
 
+    // Akatsuki: drops every cookie called [name] (Cloudflare clearances when the server's IP changes).
+    fun removeNamed(name: String) {
+        lock.withLock {
+            val changed = cookieMap.filterValues { cookies -> cookies.any { it.name == name } }.keys
+            changed.forEach { domain -> cookieMap[domain] = cookieMap[domain].orEmpty().filter { it.name != name } }
+            if (changed.isNotEmpty()) saveToDisk(changed)
+        }
+    }
+
     fun remove(uri: URI) {
         val url = uri.toURL()
         lock.withLock {

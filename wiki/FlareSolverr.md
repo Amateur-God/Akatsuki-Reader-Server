@@ -17,7 +17,8 @@ answers on port 8191, such as a FlareSolverr in Docker, the server uses that one
 By default it only listens on `127.0.0.1`. To let other machines and containers use it:
 
 ```bash
-echo 'AKATSUKI_FLARESOLVERR_SHARED=true' | sudo tee -a /etc/akatsuki-server/env
+grep -q '^AKATSUKI_FLARESOLVERR_SHARED=' /etc/akatsuki-server/env \
+  || echo 'AKATSUKI_FLARESOLVERR_SHARED=true' | sudo tee -a /etc/akatsuki-server/env
 sudo systemctl restart akatsuki-server
 ```
 

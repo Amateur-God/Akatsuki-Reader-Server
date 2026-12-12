@@ -148,10 +148,70 @@ UPDATER
 
 /usr/local/bin/akatsuki-server-update
 
-if [[ ! -f "$CONF_DIR/env" ]]; then
+# Server settings (address, port, login) live in the server's own config file, readable only by the service user,
+# where the WebUI's settings also go. /etc/akatsuki-server/env only holds optional overrides.
+SERVER_CONF="$DATA_DIR/server.conf"
+ENV_FILE="$CONF_DIR/env"
+FIRST_INSTALL=true
+[[ -f "$ENV_FILE" ]] && FIRST_INSTALL=false
+
+# Sets server.<key> in server.conf, replacing any earlier line for it. $3=raw writes the value unquoted.
+conf_set() {
+  local key="$1" value="$2" line
+  if [[ "${3:-}" == raw ]]; then
+    line="server.$key = $value"
+  else
+    value="${value//\\/\\\\}"
+    value="${value//\"/\\\"}"
+    line="server.$key = \"$value\""
+  fi
+  touch "$SERVER_CONF"
+  sed -i "/^[[:space:]]*server\.$key[[:space:]]*[=:]/d" "$SERVER_CONF"
+  printf '%s\n' "$line" >> "$SERVER_CONF"
+}
+
+write_env() {
+  umask 077
+  local opts="${1:-}" extra="${2:-}"
+  {
+    echo "# Optional overrides for the server; its settings live in $SERVER_CONF and the WebUI."
+    echo "# Extra Java options:"
+    echo "AKATSUKI_OPTS=$opts"
+    [[ -n "$extra" ]] && printf '%s\n' "$extra"
+  } > "$ENV_FILE"
+  umask 022
+}
+
+if ! $FIRST_INSTALL && grep -q '^AKATSUKI_OPTS=.*-Dsuwayomi\.tachidesk\.config\.server\.' "$ENV_FILE"; then
+  echo "==> Moving server settings from $ENV_FILE to $SERVER_CONF"
+  cp -p "$ENV_FILE" "$ENV_FILE.bak"
+  opts="$(sed -n 's/^AKATSUKI_OPTS=//p' "$ENV_FILE" | tail -1)"
+  # systemd strips one pair of quotes around a value
+  if [[ "$opts" =~ ^\"(.*)\"$ || "$opts" =~ ^\'(.*)\'$ ]]; then opts="${BASH_REMATCH[1]}"; fi
+  keep=()
+  set -f
+  for opt in $opts; do
+    if [[ "$opt" =~ ^-Dsuwayomi\.tachidesk\.config\.server\.([A-Za-z0-9.]+)=(.*)$ ]]; then
+      key="${BASH_REMATCH[1]}" value="${BASH_REMATCH[2]}"
+      case "$key" in
+        rootDir) ;; # set by the service itself
+        *)
+          if [[ "$value" =~ ^(true|false|[0-9]+)$ ]]; then conf_set "$key" "$value" raw; else conf_set "$key" "$value"; fi
+          ;;
+      esac
+    else
+      keep+=("$opt")
+    fi
+  done
+  set +f
+  # other lines, once each (the last value wins, as it did before)
+  extra="$({ grep -v '^AKATSUKI_OPTS=\|^#\|^[[:space:]]*$' "$ENV_FILE" || true; } | awk -F= '{last[$1]=$0; if (!($1 in seen)) {seen[$1]=1; order[++n]=$1}} END {for (i=1;i<=n;i++) print last[order[i]]}' || true)"
+  write_env "${keep[*]:-}" "$extra"
+  echo "The old file is kept as $ENV_FILE.bak; delete it once the server starts fine."
+fi
+
+if $FIRST_INSTALL; then
   echo "==> Login for the server (used by the app and the web UI)"
-  # The values end up on the java command line, so they must be one word without quotes, backslashes or $.
-  valid_login() { [[ -n "$1" && "$1" != *[[:space:]\"\'\\\$\`]* ]]; }
   AK_USER="${AKATSUKI_USER:-}"
   AK_PASS="${AKATSUKI_PASSWORD:-}"
   if [[ -z "$AK_PASS" ]]; then
@@ -165,20 +225,23 @@ if [[ ! -f "$CONF_DIR/env" ]]; then
     while true; do
       read -r -s -p "Password: " AK_PASS <&3 || true
       echo
-      valid_login "$AK_PASS" && break
-      echo "Use a non-empty password without spaces, quotes, backslashes or \$."
+      [[ -n "$AK_PASS" ]] && break
+      echo "The password can't be empty."
     done
   fi
   AK_USER="${AK_USER:-admin}"
-  if ! valid_login "$AK_USER" || ! valid_login "$AK_PASS"; then
-    echo "The username and password must not contain spaces, quotes, backslashes or \$." >&2
-    exit 1
-  fi
-  umask 077
-  cat > "$CONF_DIR/env" <<EOF
-# Settings passed to the server as Java system properties. Only root can read this file.
-AKATSUKI_OPTS=-Dsuwayomi.tachidesk.config.server.ip=0.0.0.0 -Dsuwayomi.tachidesk.config.server.port=$PORT -Dsuwayomi.tachidesk.config.server.authMode=UI_LOGIN -Dsuwayomi.tachidesk.config.server.authUsername=$AK_USER -Dsuwayomi.tachidesk.config.server.authPassword=$AK_PASS -Dsuwayomi.tachidesk.config.server.systemTrayEnabled=false -Dsuwayomi.tachidesk.config.server.initialOpenInBrowserEnabled=false
-EOF
+  conf_set ip "0.0.0.0"
+  conf_set port "$PORT" raw
+  conf_set authMode UI_LOGIN
+  conf_set authUsername "$AK_USER"
+  conf_set authPassword "$AK_PASS"
+  conf_set systemTrayEnabled false raw
+  conf_set initialOpenInBrowserEnabled false raw
+  write_env ""
+fi
+if [[ -f "$SERVER_CONF" ]]; then
+  chown "$SERVICE_USER:$SERVICE_GROUP" "$SERVER_CONF"
+  chmod 0600 "$SERVER_CONF"
 fi
 
 echo "==> Installing systemd units"

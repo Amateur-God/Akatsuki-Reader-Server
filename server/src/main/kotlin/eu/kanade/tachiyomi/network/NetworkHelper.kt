@@ -98,6 +98,8 @@ class NetworkHelper(
                 }
             // Akatsuki: a site with a Cloudflare clearance gets the user agent that earned it
             builder.addNetworkInterceptor(suwayomi.tachidesk.akatsuki.cloudflare.ClearanceAgents.PinnedUserAgentInterceptor)
+            // Akatsuki: repeated "too many requests" from a site switches the VPN server
+            builder.addNetworkInterceptor(suwayomi.tachidesk.akatsuki.vpn.VpnManager.RateLimitWatch)
             builder.addNetworkInterceptor(httpLoggingInterceptor)
             // }
 

@@ -18,9 +18,11 @@ import suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges
 import suwayomi.tachidesk.akatsuki.cloudflare.PendingCloudflareChallenge
 import suwayomi.tachidesk.akatsuki.flaresolverr.FlareSolverrManager
 import suwayomi.tachidesk.graphql.directives.RequireAuth
+import suwayomi.tachidesk.graphql.directives.RequirePermissions
 import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.server.generated.BuildConfig
 import suwayomi.tachidesk.server.serverConfig
+import suwayomi.tachidesk.server.user.UserPermission
 
 /** Version of the Akatsuki API. Bump it when the app needs to know about a change. */
 const val AKATSUKI_API_VERSION = 1
@@ -38,7 +40,57 @@ data class AkatsukiSettingsType(
     val flareSolverrAutoUpdate: Boolean,
     val flareSolverrPort: Int,
     val flareSolverrShared: Boolean,
+    val vpnEnabled: Boolean,
+    val vpnAutoSwitch: Boolean,
+    val vpnFailClosed: Boolean,
+    val vpnPort: Int,
 )
+
+data class AkatsukiVpnServer(
+    val name: String,
+    /** host:port of the VPN server. */
+    val endpoint: String,
+    /** Did not answer in the last few minutes. */
+    val failing: Boolean,
+    /** Sites that blocked or rate-limited the server on this VPN server lately. */
+    val refusedBy: List<String>,
+)
+
+data class AkatsukiVpnSwitch(
+    val at: Long,
+    val from: String?,
+    val to: String,
+    val reason: String,
+)
+
+data class AkatsukiVpnStatus(
+    val enabled: Boolean,
+    val status: String,
+    val current: String?,
+    val exitIp: String?,
+    /** The server's browser started before the VPN took over; restart the server so it uses the VPN too. */
+    val restartNeeded: Boolean,
+    val servers: List<AkatsukiVpnServer>,
+    val lastSwitch: AkatsukiVpnSwitch?,
+    val wireproxyVersion: String,
+    /** False on a platform wireproxy has no build for. */
+    val supported: Boolean,
+)
+
+fun currentVpnStatus(): AkatsukiVpnStatus {
+    val vpn = suwayomi.tachidesk.akatsuki.vpn.VpnManager
+    return AkatsukiVpnStatus(
+        enabled = AkatsukiSettings.value.vpnEnabled,
+        status = vpn.status,
+        current = vpn.current,
+        exitIp = vpn.exitIp,
+        restartNeeded = vpn.restartNeeded,
+        servers = vpn.serverStatuses().map { AkatsukiVpnServer(it.name, it.endpoint, it.failing, it.refusedBy) },
+        lastSwitch = vpn.lastSwitch?.let { AkatsukiVpnSwitch(it.at, it.from, it.to, it.reason) },
+        wireproxyVersion = suwayomi.tachidesk.akatsuki.vpn.WireproxyBinary.VERSION,
+        supported = suwayomi.tachidesk.akatsuki.vpn.WireproxyBinary.asset != null,
+    )
+}
 
 data class AkatsukiFlareSolverrStatus(
     val managed: Boolean,
@@ -71,6 +123,10 @@ fun currentAkatsukiSettings(): AkatsukiSettingsType =
             flareSolverrAutoUpdate = it.flareSolverrAutoUpdate,
             flareSolverrPort = it.flareSolverrPort,
             flareSolverrShared = it.flareSolverrShared,
+            vpnEnabled = it.vpnEnabled,
+            vpnAutoSwitch = it.vpnAutoSwitch,
+            vpnFailClosed = it.vpnFailClosed,
+            vpnPort = it.vpnPort,
         )
     }
 
@@ -121,6 +177,7 @@ class AkatsukiQuery {
                     "sync-host",
                     "sync-v2",
                     "cloudflare-bypass-status",
+                    "vpn",
                     "server-update",
                 ),
         )
@@ -144,6 +201,11 @@ class AkatsukiQuery {
         CloudflareChallenges.pending.value.values
             .sortedBy { it.since }
             .map { it.toType() }
+
+    /** The VPN: whether it is on, the server in use, the exit IP and the servers set up (never their keys). */
+    @RequireAuth
+    @RequirePermissions(UserPermission.MANAGE_SETTINGS)
+    fun akatsukiVpn(): AkatsukiVpnStatus = currentVpnStatus()
 
     /** Hosts the server is getting past Cloudflare for right now (with FlareSolverr). */
     @RequireAuth

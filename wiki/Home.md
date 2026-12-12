@@ -10,7 +10,7 @@ downloads every chapter of your library, gets past Cloudflare checks and serves 
 - [[Install]]: Ubuntu, Docker, updating, which user it runs as.
 - [[FlareSolverr]]: the built-in Cloudflare solver, and sharing it with other services.
 - [[Cloudflare checks]]: what happens when a site wants a human, and how to solve it.
-- [[Proxy and VPN]]: sending the server's traffic through a SOCKS proxy.
+- [[Proxy and VPN]]: the built-in WireGuard VPN that switches servers when sites block it, or your own SOCKS proxy.
 - [[Downloads]]: how the queue, back-off and paused sources work.
 - [[Troubleshooting]]: logs and common messages.
 

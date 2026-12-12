@@ -29,6 +29,14 @@ data class AkatsukiSettingsData(
      * FlareSolverr has no login, so only turn this on for a private network.
      */
     val flareSolverrShared: Boolean = false,
+    /** Send source traffic through a WireGuard VPN (wireproxy), see VpnManager. */
+    val vpnEnabled: Boolean = false,
+    /** Switch VPN server when a site blocks or rate-limits the one in use. */
+    val vpnAutoSwitch: Boolean = true,
+    /** When no VPN server works, let requests fail instead of going out on the home connection. */
+    val vpnFailClosed: Boolean = true,
+    /** Local port of wireproxy's SOCKS5 proxy. */
+    val vpnPort: Int = 40180,
 )
 
 object AkatsukiSettings {

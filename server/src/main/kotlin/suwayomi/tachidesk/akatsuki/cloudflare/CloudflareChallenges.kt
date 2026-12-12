@@ -144,6 +144,9 @@ object CloudflareChallenges {
         // Called only for a real block page, so the hour runs from the latest one; logs once an hour at most.
         blockedHosts.put(host, Instant.now().epochSecond)
         logger.warn { "$host has blocked this server (Cloudflare block page); not retrying it for an hour" }
+        // With the VPN on, another VPN server gets a new IP straight away (which clears this back-off).
+        suwayomi.tachidesk.akatsuki.vpn.VpnManager
+            .onBlocked(host)
         // A block is not a challenge: keep it off the app's "solve this" list.
         dismiss(host)
         return CloudflareBlockedException(host)
@@ -165,6 +168,12 @@ object CloudflareChallenges {
             .firstOrNull()
 
     private const val BLOCK_BACKOFF_SECONDS = 60 * 60L
+
+    /** The server's IP changed (VPN switch): blocks, checks and the solver back-off belonged to the old one. */
+    fun resetAfterIpChange() {
+        blockedHosts.clear()
+        pendingFlow.value = emptyMap()
+    }
 
     /** Called when a request to [host] gets through without a challenge. Cheap when nothing is pending. */
     fun passed(host: String) {

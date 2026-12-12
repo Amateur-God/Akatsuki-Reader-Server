@@ -31,6 +31,10 @@ class AkatsukiMutation {
         val flareSolverrAutoUpdate: Boolean? = null,
         val flareSolverrPort: Int? = null,
         val flareSolverrShared: Boolean? = null,
+        val vpnEnabled: Boolean? = null,
+        val vpnAutoSwitch: Boolean? = null,
+        val vpnFailClosed: Boolean? = null,
+        val vpnPort: Int? = null,
     )
 
     @RequireAuth
@@ -45,6 +49,10 @@ class AkatsukiMutation {
                     flareSolverrAutoUpdate = patch.flareSolverrAutoUpdate ?: current.flareSolverrAutoUpdate,
                     flareSolverrPort = patch.flareSolverrPort?.takeIf { it in 1..65535 } ?: current.flareSolverrPort,
                     flareSolverrShared = patch.flareSolverrShared ?: current.flareSolverrShared,
+                    vpnEnabled = patch.vpnEnabled ?: current.vpnEnabled,
+                    vpnAutoSwitch = patch.vpnAutoSwitch ?: current.vpnAutoSwitch,
+                    vpnFailClosed = patch.vpnFailClosed ?: current.vpnFailClosed,
+                    vpnPort = patch.vpnPort?.takeIf { it in 1024..65535 } ?: current.vpnPort,
                 )
             }
         if (before.flareSolverrManaged != after.flareSolverrManaged ||
@@ -55,8 +63,53 @@ class AkatsukiMutation {
             FlareSolverrManager.stop()
             if (after.flareSolverrManaged) FlareSolverrManager.start()
         }
+        suwayomi.tachidesk.akatsuki.vpn.VpnManager
+            .settingsChanged(before, after)
         return currentAkatsukiSettings()
     }
+
+    /**
+     * Adds a VPN server from a WireGuard (wg-quick) config, or replaces the one with the same [name]. The config is
+     * stored on the server only; answers never include it.
+     */
+    @RequireAuth
+    @RequirePermissions(UserPermission.MANAGE_SETTINGS)
+    fun akatsukiVpnAddServer(
+        name: String,
+        config: String,
+    ): AkatsukiVpnStatus {
+        val vpn = suwayomi.tachidesk.akatsuki.vpn.VpnManager
+        val server = vpn.servers.add(name, config)
+        vpn.configTest(server)?.let { problem ->
+            server.file.delete()
+            throw IllegalArgumentException(problem)
+        }
+        // the first server of a running VPN: connect now instead of at the next retry
+        if (AkatsukiSettings.value.vpnEnabled && vpn.current == null) vpn.start()
+        return currentVpnStatus()
+    }
+
+    @RequireAuth
+    @RequirePermissions(UserPermission.MANAGE_SETTINGS)
+    fun akatsukiVpnRemoveServer(name: String): AkatsukiVpnStatus {
+        val vpn = suwayomi.tachidesk.akatsuki.vpn.VpnManager
+        val wasCurrent = vpn.current == name
+        vpn.servers.remove(name)
+        if (wasCurrent && AkatsukiSettings.value.vpnEnabled) vpn.switchNow(null, "$name was removed")
+        return currentVpnStatus()
+    }
+
+    /** Switches VPN server now: to [name], or to the next one when it is null. Answers once the switch is done. */
+    @RequireAuth
+    @RequirePermissions(UserPermission.MANAGE_SETTINGS)
+    fun akatsukiVpnSwitch(name: String? = null): CompletableFuture<AkatsukiVpnStatus> =
+        future {
+            val job =
+                suwayomi.tachidesk.akatsuki.vpn.VpnManager
+                    .switchNow(name)
+            kotlinx.coroutines.withTimeoutOrNull(60_000) { job?.join() }
+            currentVpnStatus()
+        }
 
     /** Asks the server's updater to install the newest release; the server restarts when it is done. */
     @RequireAuth

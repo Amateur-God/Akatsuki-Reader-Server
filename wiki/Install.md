@@ -17,7 +17,8 @@ The script:
 | What | Where |
 | :--- | :--- |
 | Data (library, downloads by default, settings) | `/var/lib/akatsuki-server` |
-| Extra settings for the service | `/etc/akatsuki-server/env` |
+| Server settings: address, port, login (also changed from the WebUI) | `/var/lib/akatsuki-server/server.conf` |
+| Optional overrides: extra Java options, FlareSolverr switches | `/etc/akatsuki-server/env` |
 | Fork settings | `/var/lib/akatsuki-server/akatsuki.json` |
 | Logs | `journalctl -u akatsuki-server -f` |
 
@@ -34,6 +35,22 @@ The timer checks for a new release once a day. To update now:
 
 Both keep your data and settings. The log's first line shows the running version, for example
 `Running Akatsuki-Reader-Server v2.4.2373-akatsuki.21`.
+
+## Where the login is kept
+
+The login is in `/var/lib/akatsuki-server/server.conf`, which only the service user can read. It is never put on the
+Java command line, where any user on the machine could see it with `ps`. To change it, use the WebUI (Settings →
+Server) or edit these lines and restart:
+
+```
+server.authUsername = "admin"
+server.authPassword = "your password"
+```
+
+Installs from before this kept the login in `/etc/akatsuki-server/env`. Running the install command again moves it
+to `server.conf` (and anything else in `AKATSUKI_OPTS` that starts with `-Dsuwayomi.tachidesk.config.server.`). Other
+Java options such as `-Djava.net.preferIPv4Stack=true` stay in the env file. The old file is kept as `env.bak`:
+delete it once the server starts fine, as it still holds the password.
 
 ## Changing the user or group
 
