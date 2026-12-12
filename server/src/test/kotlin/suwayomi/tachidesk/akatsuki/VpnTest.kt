@@ -168,4 +168,64 @@ class VpnTest {
         assertTrue(text.contains("[Socks5]\nBindAddress = 127.0.0.1:40180\n"))
         assertTrue(text.contains("[Resolve]\nResolveStrategy = ipv4\n"))
     }
+
+    @Test
+    fun theWireproxyDownloadIgnoresTheServersProxy() {
+        val http =
+            com.sun.net.httpserver.HttpServer
+                .create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        http.createContext("/") { ex ->
+            val body = "ok".toByteArray()
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        http.start()
+        val deadPort = java.net.ServerSocket(0).use { it.localPort }
+        // what the server's SOCKS setting amounts to while the VPN is on: every plain socket goes through the (not yet
+        // running) tunnel
+        val previous = java.net.ProxySelector.getDefault()
+        java.net.ProxySelector.setDefault(
+            object : java.net.ProxySelector() {
+                override fun select(uri: java.net.URI) =
+                    listOf(java.net.Proxy(java.net.Proxy.Type.SOCKS, java.net.InetSocketAddress("127.0.0.1", deadPort)))
+
+                override fun connectFailed(
+                    uri: java.net.URI,
+                    sa: java.net.SocketAddress,
+                    ioe: java.io.IOException,
+                ) {}
+            },
+        )
+        try {
+            val url = "http://127.0.0.1:${http.address.port}/"
+            val plain =
+                okhttp3.OkHttpClient
+                    .Builder()
+                    .proxy(java.net.Proxy.NO_PROXY)
+                    .build()
+            assertThrows(java.io.IOException::class.java) {
+                plain
+                    .newCall(
+                        okhttp3.Request
+                            .Builder()
+                            .url(url)
+                            .build(),
+                    ).execute()
+                    .close()
+            }
+            WireproxyBinary.directClient
+                .newCall(
+                    okhttp3.Request
+                        .Builder()
+                        .url(url)
+                        .build(),
+                ).execute()
+                .use {
+                    assertEquals("ok", it.body.string())
+                }
+        } finally {
+            java.net.ProxySelector.setDefault(previous)
+            http.stop(0)
+        }
+    }
 }

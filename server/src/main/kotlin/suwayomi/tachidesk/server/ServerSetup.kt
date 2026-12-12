@@ -477,14 +477,15 @@ fun applicationSetup() {
     // start automated backups
     ProtoBackupExport.scheduleAutomatedBackupTask()
 
+    // Akatsuki: the VPN takes over the SOCKS proxy before the server's browser reads it, and gets a head start on the
+    // downloads resumed below
+    suwayomi.tachidesk.akatsuki.vpn.VpnManager
+        .init()
+
     // start DownloadManager and restore + resume downloads
     DownloadManager.restoreAndResumeDownloads()
 
     SyncManager.scheduleSyncTask()
-
-    // Akatsuki: the VPN takes over the SOCKS proxy before the server's browser reads it
-    suwayomi.tachidesk.akatsuki.vpn.VpnManager
-        .init()
 
     // asynchronously initialize CEF
     GlobalScope.launch {

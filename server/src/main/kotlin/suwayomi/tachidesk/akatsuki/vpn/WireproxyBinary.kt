@@ -59,11 +59,16 @@ object WireproxyBinary {
 
     val asset: Asset? by lazy { assetFor(System.getProperty("os.name"), System.getProperty("os.arch")) }
 
-    /** Downloads go straight out: the configured proxy may be the very tunnel that is not running yet. */
-    private val directClient by lazy {
+    /**
+     * Downloads go straight out: the configured proxy may be the very tunnel that is not running yet. Proxy.NO_PROXY
+     * alone is not enough: OkHttp then makes plain Sockets, which still follow the socksProxyHost system property the
+     * server sets.
+     */
+    internal val directClient by lazy {
         OkHttpClient
             .Builder()
             .proxy(java.net.Proxy.NO_PROXY)
+            .socketFactory(DirectSocketFactory)
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .build()
@@ -142,4 +147,41 @@ object WireproxyBinary {
             }
         }
     }
+}
+
+/** Sockets that ignore the JVM-wide SOCKS proxy. */
+private object DirectSocketFactory : javax.net.SocketFactory() {
+    override fun createSocket(): java.net.Socket = java.net.Socket(java.net.Proxy.NO_PROXY)
+
+    override fun createSocket(
+        host: String,
+        port: Int,
+    ): java.net.Socket = createSocket().apply { connect(java.net.InetSocketAddress(host, port)) }
+
+    override fun createSocket(
+        host: String,
+        port: Int,
+        localHost: java.net.InetAddress,
+        localPort: Int,
+    ): java.net.Socket =
+        createSocket().apply {
+            bind(java.net.InetSocketAddress(localHost, localPort))
+            connect(java.net.InetSocketAddress(host, port))
+        }
+
+    override fun createSocket(
+        host: java.net.InetAddress,
+        port: Int,
+    ): java.net.Socket = createSocket().apply { connect(java.net.InetSocketAddress(host, port)) }
+
+    override fun createSocket(
+        address: java.net.InetAddress,
+        port: Int,
+        localAddress: java.net.InetAddress,
+        localPort: Int,
+    ): java.net.Socket =
+        createSocket().apply {
+            bind(java.net.InetSocketAddress(localAddress, localPort))
+            connect(java.net.InetSocketAddress(address, port))
+        }
 }

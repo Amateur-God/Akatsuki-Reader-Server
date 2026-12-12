@@ -110,7 +110,15 @@ object VpnManager {
         if (!active) return
         takeOverProxy()
         start()
+        // give the tunnel a head start, so resumed downloads don't fail (and pause their sources) while it comes up
+        val first = firstAttempt
+        kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(45.seconds) { first.await() } }
+        logger.info { "VPN at startup: $status" }
     }
+
+    /** Completed when a started VPN first connected or gave up for now. */
+    @Volatile
+    private var firstAttempt = kotlinx.coroutines.CompletableDeferred<Unit>()
 
     /** Applies a change of the VPN settings. */
     fun settingsChanged(
@@ -144,6 +152,7 @@ object VpnManager {
 
     fun start() {
         supervisor?.cancel()
+        firstAttempt = kotlinx.coroutines.CompletableDeferred()
         status = "starting"
         supervisor = scope.launch { supervise() }
     }
@@ -164,12 +173,14 @@ object VpnManager {
                 status = "could not install wireproxy: ${e.message}"
                 logger.error(e) { "Could not install wireproxy" }
                 failOpenIfAllowed()
+                firstAttempt.complete(Unit)
                 return
             }
         var failedChecks = 0
         while (true) {
             if (process?.isAlive != true || current == null) {
                 val connected = lock.withLock { connectAny(exe, preferred = currentFile.readTextOrNull()) }
+                firstAttempt.complete(Unit)
                 if (!connected) {
                     failOpenIfAllowed()
                     delay(1.minutes)
