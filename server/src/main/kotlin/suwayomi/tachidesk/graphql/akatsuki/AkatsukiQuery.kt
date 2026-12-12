@@ -119,6 +119,7 @@ class AkatsukiQuery {
                     "cloudflare-challenges",
                     "manga-by-url",
                     "sync-host",
+                    "sync-v2",
                     "server-update",
                 ),
         )

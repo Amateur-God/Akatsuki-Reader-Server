@@ -3,16 +3,17 @@ package suwayomi.tachidesk.akatsuki.sync
 /*
  * Akatsuki fork additions: the server is a SyncYomi host for the app's built-in "SyncYomi" sync.
  *
- * Implements SyncYomi's protocol v1, which is all the app needs: one library backup is stored, every device downloads
- * it, merges its own library in and uploads the result. The ETag makes an upload fail with 412 when another device
- * uploaded in between, so nothing is overwritten; the app merges again on its next sync.
+ * Implements SyncYomi's protocols v1 and v2 over one library store (SyncV2):
  *
- *   GET  /api/sync/content   200 + ETag + backup, 304 when If-None-Match matches, 404 when nothing is stored yet
- *   PUT  /api/sync/content   stores the (gzip) backup; 412 when If-Match is not the stored ETag
- *   POST /api/sync/event     sync progress reports from the app, logged
+ *   GET  /api/sync/content           v1: the library + ETag; 304 when If-None-Match matches; 404 when nothing is stored
+ *   PUT  /api/sync/content           v1: replaces the library (gzip backup); 412 when If-Match is stale
+ *   POST /api/sync/event             sync progress reports from the app, logged
+ *   GET  /api/sync/v2/capabilities   {"version":2,...}
+ *   POST /api/sync/v2/merge          v2: merges a delta, answers with what the device is missing (X-Sync-Cursor)
+ *   POST /api/sync/v2/deletions      v2: {"deletedChapters":[keys]}
+ *   GET  /api/sync/v2/snapshot       v2: the whole library
  *
- * The protocol v2 endpoints answer 404, so the app uses v1. Requests carry the server's sync API key in X-API-Token
- * instead of the server login.
+ * Requests carry the server's sync API key in X-API-Token instead of the server login.
  */
 
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -22,13 +23,16 @@ import io.javalin.apibuilder.ApiBuilder.post
 import io.javalin.apibuilder.ApiBuilder.put
 import io.javalin.http.Context
 import io.javalin.http.HttpStatus
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import suwayomi.tachidesk.server.ApplicationDirs
 import uy.kohesive.injekt.injectLazy
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -83,50 +87,22 @@ object SyncHost {
 
     // ------------------------------------------------------------------ storage
 
-    /** The stored backup's ETag, or null when nothing is stored. */
-    fun currentEtag(): String? =
-        synchronized(lock) {
-            if (!dataFile.exists()) return null
-            etagFile
-                .takeIf { it.exists() }
-                ?.readText()
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
+    /** The library as sync items; a v1 backup stored before this server had v2 is imported once. */
+    val sync: SyncV2 by lazy {
+        val store = SyncStore(dir)
+        val v2 = SyncV2(store)
+        val legacyEtag = etagFile.takeIf { it.exists() }?.readText()?.trim()
+        if (store.isEmpty() && dataFile.exists() && !legacyEtag.isNullOrEmpty()) {
+            try {
+                val seq = v2.replace("import", dataFile.readBytes())
+                store.setLegacy(legacyEtag, seq)
+                logger.info { "Imported the synced library into the v2 store" }
+            } catch (e: Exception) {
+                logger.error(e) { "Could not import the synced library ${dataFile.absolutePath}" }
+            }
         }
-
-    sealed interface PutResult {
-        data class Stored(
-            val etag: String,
-        ) : PutResult
-
-        data object Conflict : PutResult
+        v2
     }
-
-    /**
-     * Stores [backup] unless [ifMatch] names an ETag that is no longer current. A missing If-Match overwrites: the app
-     * sends none when there is nothing on the server or the stored backup could not be read.
-     */
-    fun store(
-        backup: ByteArray,
-        ifMatch: String?,
-    ): PutResult =
-        synchronized(lock) {
-            val current = currentEtag()
-            if (!ifMatch.isNullOrEmpty() && ifMatch != "*" && ifMatch != current) return PutResult.Conflict
-            val etag = etagOf(backup)
-            dir.mkdirs()
-            val tmp = File(dir, "backup.pb.tmp")
-            tmp.writeBytes(backup)
-            Files.move(tmp.toPath(), dataFile.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-            etagFile.writeText(etag)
-            PutResult.Stored(etag)
-        }
-
-    fun load(): Pair<ByteArray, String>? =
-        synchronized(lock) {
-            val etag = currentEtag() ?: return null
-            dataFile.readBytes() to etag
-        }
 
     internal fun etagOf(bytes: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
@@ -161,6 +137,12 @@ object SyncHost {
             get("content", ::getContent)
             put("content", ::putContent)
             post("event", ::event)
+            path("v2") {
+                get("capabilities", ::capabilities)
+                post("merge", ::merge)
+                post("deletions", ::deletions)
+                get("snapshot", ::snapshot)
+            }
         }
     }
 
@@ -172,9 +154,102 @@ object SyncHost {
 
     private fun device(ctx: Context) = ctx.header("X-Device-Name") ?: ctx.header("X-Device-ID") ?: "a device"
 
+    /** Who made a change, so a device is not sent its own changes back. */
+    private fun deviceId(ctx: Context) =
+        ctx.header("X-Device-ID")?.takeIf { it.isNotBlank() } ?: ctx.header("X-Device-Name")?.takeIf { it.isNotBlank() } ?: "unknown"
+
+    private fun capabilities(ctx: Context) {
+        if (!authorized(ctx)) return
+        ctx.json(
+            mapOf(
+                "version" to 2,
+                "merge" to "/api/sync/v2/merge",
+                "deletions" to "/api/sync/v2/deletions",
+                "snapshot" to "/api/sync/v2/snapshot",
+            ),
+        )
+    }
+
+    private fun merge(ctx: Context) {
+        if (!authorized(ctx)) return
+        val body =
+            try {
+                readBody(ctx.bodyInputStream())
+            } catch (e: Exception) {
+                ctx.status(HttpStatus.BAD_REQUEST).result(e.message ?: "Could not read the backup")
+                return
+            }
+        val answer =
+            try {
+                synchronized(lock) {
+                    sync.merge(
+                        device = deviceId(ctx),
+                        upload = body,
+                        cursor = ctx.header("X-Sync-Cursor")?.trim()?.toLongOrNull() ?: 0L,
+                        full = ctx.header("X-Sync-Full")?.trim().toBoolean(),
+                        deletedCategoryUids =
+                            ctx
+                                .header("X-Sync-Deleted-Categories")
+                                ?.split(',')
+                                ?.map { it.trim() }
+                                ?.filter { it.isNotEmpty() }
+                                .orEmpty(),
+                    )
+                }
+            } catch (e: ProtoWire.ProtoException) {
+                ctx.status(HttpStatus.BAD_REQUEST).result("Not a backup: ${e.message}")
+                return
+            }
+        logger.info {
+            "Sync v2 with ${device(ctx)}: ${body.size / 1024} KiB in, ${answer.backup.size / 1024} KiB out, " +
+                "cursor ${answer.cursor}, changed ${answer.changed}"
+        }
+        ctx.header("X-Sync-Cursor", answer.cursor.toString())
+        ctx.header("X-Sync-Changed", answer.changed.toString())
+        if (answer.fullRequested) ctx.header("X-Sync-Full-Requested", "true")
+        ctx.header("ETag", "\"seq=${answer.cursor}\"")
+        ctx.contentType("application/octet-stream").result(answer.backup)
+    }
+
+    private fun deletions(ctx: Context) {
+        if (!authorized(ctx)) return
+        val tombstones =
+            try {
+                parseDeletions(ctx.body())
+            } catch (e: Exception) {
+                ctx.status(HttpStatus.BAD_REQUEST).result("Not a deletion list: ${e.message}")
+                return
+            }
+        val applied = synchronized(lock) { sync.delete(deviceId(ctx), tombstones) }
+        ctx.json(mapOf("acknowledged" to tombstones.size, "applied" to applied))
+    }
+
+    internal fun parseDeletions(body: String): List<SyncTombstone> {
+        val root = Json.parseToJsonElement(body).jsonObject
+        val out = ArrayList<SyncTombstone>()
+        root["deletedChapters"]?.jsonArray?.forEach { out += SyncTombstone(SyncKind.CHAPTER, it.jsonPrimitive.content) }
+        root["deletedCategories"]?.jsonArray?.forEach { out += SyncTombstone(SyncKind.CATEGORY, "uid:${it.jsonPrimitive.content}") }
+        root["items"]?.jsonArray?.forEach { el ->
+            val o = el.jsonObject
+            val kind = o["kind"]?.jsonPrimitive?.content?.let { SyncKind.of(it) } ?: return@forEach
+            val key = o["key"]?.jsonPrimitive?.content ?: return@forEach
+            val at = o["deletedAt"]?.jsonPrimitive?.longOrNull ?: 0L
+            out += SyncTombstone(kind, key, at)
+        }
+        return out
+    }
+
+    private fun snapshot(ctx: Context) {
+        if (!authorized(ctx)) return
+        val (bytes, seq) = synchronized(lock) { sync.snapshot() }
+        ctx.header("X-Sync-Cursor", seq.toString())
+        ctx.header("ETag", "\"seq=$seq\"")
+        ctx.contentType("application/octet-stream").result(bytes)
+    }
+
     private fun getContent(ctx: Context) {
         if (!authorized(ctx)) return
-        val stored = load()
+        val stored = synchronized(lock) { sync.v1Load() }
         if (stored == null) {
             ctx.status(HttpStatus.NOT_FOUND).result("Nothing synced yet")
             return
@@ -202,15 +277,18 @@ object SyncHost {
             ctx.status(HttpStatus.BAD_REQUEST).result("Empty backup")
             return
         }
-        when (val result = store(body, ctx.header("If-Match"))) {
-            is PutResult.Stored -> {
-                logger.info { "Synced library from ${device(ctx)} (${body.size / 1024} KiB)" }
-                ctx.header("ETag", result.etag).status(HttpStatus.OK)
+        val etag =
+            try {
+                synchronized(lock) { sync.v1Store(deviceId(ctx), body, ctx.header("If-Match")) }
+            } catch (e: ProtoWire.ProtoException) {
+                ctx.status(HttpStatus.BAD_REQUEST).result("Not a backup: ${e.message}")
+                return
             }
-
-            PutResult.Conflict -> {
-                ctx.status(HttpStatus.PRECONDITION_FAILED).result("Another device synced first; sync again")
-            }
+        if (etag == null) {
+            ctx.status(HttpStatus.PRECONDITION_FAILED).result("Another device synced first; sync again")
+        } else {
+            logger.info { "Synced library from ${device(ctx)} (${body.size / 1024} KiB)" }
+            ctx.header("ETag", etag).status(HttpStatus.OK)
         }
     }
 

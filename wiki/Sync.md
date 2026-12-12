@@ -17,14 +17,25 @@ straight away. When to sync automatically (on start, on resume, every few hours)
 
 ## How it works
 
-The server keeps one copy of the library. A device downloads it, merges its own changes in and uploads the result. If
-another device uploaded in between, the upload is refused and the device merges again on its next sync, so nothing is
-lost.
+The server speaks SyncYomi's protocol v2, which the button turns on. The server keeps the library item by item
+(every manga, chapter, history entry, category and setting) and merges what each device sends:
+
+- A device sends only what changed since its last sync, and gets back only what other devices changed since then,
+  so a sync with nothing new takes a fraction of a second even with a large library.
+- Each change is merged on its own: a chapter read on one device and another chapter read on a second device both
+  survive. When two devices changed the same thing, the higher version wins, then the newer change.
+- Deleted chapters and categories are deleted on every device.
+- Once a day, and whenever the server asks for it, a device sends its whole library as a safety net.
+
+Devices still set to protocol v1 keep working: they download the whole library and upload it back, guarded so that
+a device that is behind cannot overwrite another device's changes.
 
 | What | Where |
 | :--- | :--- |
-| The synced library | `<data folder>/akatsuki-sync/backup.pb` |
+| The synced library | `<data folder>/akatsuki-sync/store.mv.db` |
 | The sync API key | `<data folder>/akatsuki-sync/api-key` |
+
+A `backup.pb` there is the library from before the server had protocol v2. It was imported once and can be deleted.
 
 The sync endpoints (`/api/sync/...`) use the API key, not the server login. To lock out a device, delete the
 `api-key` file and restart the server, then set up sync again on the devices you keep.
@@ -32,4 +43,4 @@ The sync endpoints (`/api/sync/...`) use the API key, not the server login. To l
 ## Other SyncYomi clients
 
 Any SyncYomi client works: set its host to the server address (for example `http://192.168.1.10:4567`) and its API key
-to the contents of the `api-key` file.
+to the contents of the `api-key` file. Turn on **Use protocol v2** in the client when it has the option.
