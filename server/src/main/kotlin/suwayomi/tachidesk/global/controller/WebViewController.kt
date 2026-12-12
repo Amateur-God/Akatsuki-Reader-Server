@@ -26,6 +26,10 @@ import suwayomi.tachidesk.server.util.withOperation
 import java.net.URLEncoder
 import java.util.Locale
 
+/** The close the WebView page answers with its login form (Webview.kte). */
+internal const val WEBVIEW_UNAUTHORIZED_CODE = 1011
+internal const val WEBVIEW_UNAUTHORIZED_REASON = "Unauthorized"
+
 object WebViewController {
     val webview =
         handler(
@@ -66,9 +70,10 @@ object WebViewController {
 
     fun webviewWS(ws: WsConfig) {
         ws.onConnect { ctx ->
-            // Akatsuki: refuse a socket that isn't logged in yet with a close, not an uncaught exception and stack trace
+            // Akatsuki: refuse a socket that isn't logged in yet with a close, not an uncaught exception and stack trace.
+            // Webview.kte shows its login form only for 1011 "Unauthorized", the close an uncaught exception gave.
             if (runCatching { ctx.getAttribute(Attribute.TachideskUser).requireUser() }.isFailure) {
-                ctx.closeSession(1008, "Unauthorized")
+                ctx.closeSession(WEBVIEW_UNAUTHORIZED_CODE, WEBVIEW_UNAUTHORIZED_REASON)
                 return@onConnect
             }
             WebView.addClient(ctx)
