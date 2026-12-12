@@ -1814,9 +1814,12 @@ class KcefWebViewProvider(
         val args =
             buildJsonObject {
                 put("userAgent", ua)
-                settings.getUserAgentMetadata()?.let {
+                // Akatsuki: without metadata of its own, hints that agree with the user agent, not the engine's real ones
+                val metadata = settings.getUserAgentMetadata() ?: KcefWebSettings.userAgentMetadataFor(ua)
+                metadata?.let {
                     Log.d(TAG, "Using user-agent $ua with metadata $it")
                     put("userAgentMetadata", Json.encodeToJsonElement(it))
+                    put("platform", KcefWebSettings.navigatorPlatformFor(ua))
                 }
             }
         runCatching {

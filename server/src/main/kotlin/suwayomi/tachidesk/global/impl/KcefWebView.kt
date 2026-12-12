@@ -139,11 +139,35 @@ class KcefWebView {
         override fun onAfterCreated(browser: CefBrowser) {
             val ua = System.getProperty("http.agent")
             logger.debug { "Setting user agent $ua" }
-            val args = """
-            {
-                "userAgent": ${Json.encodeToString(ua)}
-            }
-            """
+            // Akatsuki: client hints and navigator.platform that agree with the user agent; a browser that names one
+            // browser in its User-Agent and reports another in its hints never gets past a Cloudflare check
+            val metadata =
+                ua?.let {
+                    xyz.nulldev.androidcompat.webkit.KcefWebSettings
+                        .userAgentMetadataFor(it)
+                }
+            val args =
+                kotlinx.serialization.json
+                    .buildJsonObject {
+                        put("userAgent", kotlinx.serialization.json.JsonPrimitive(ua))
+                        if (metadata != null) {
+                            put(
+                                "userAgentMetadata",
+                                Json.encodeToJsonElement(
+                                    xyz.nulldev.androidcompat.webkit.KcefWebSettings.UserAgentMetadata
+                                        .serializer(),
+                                    metadata,
+                                ),
+                            )
+                            put(
+                                "platform",
+                                kotlinx.serialization.json.JsonPrimitive(
+                                    xyz.nulldev.androidcompat.webkit.KcefWebSettings
+                                        .navigatorPlatformFor(ua),
+                                ),
+                            )
+                        }
+                    }.toString()
             browser.devToolsClient.executeDevToolsMethod("Emulation.setUserAgentOverride", args).whenComplete { res, ex ->
                 if (ex != null) {
                     logger.error(ex) { "Failed to set user agent" }

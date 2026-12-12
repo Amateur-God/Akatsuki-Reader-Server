@@ -568,6 +568,81 @@ class KcefWebSettings : WebSettings() {
     companion object {
         fun defaultUserAgent() = System.getProperty("http.agent")
 
+        private val CHROME_VERSION = Regex("""Chrome/(\d+)((?:\.\d+)*)""")
+
+        /**
+         * Akatsuki: client hints that agree with [userAgent], or null when it isn't a Chrome user agent. Without them the
+         * browser claims one browser in its User-Agent and reports its real one in the Sec-CH-UA headers and to scripts,
+         * and Cloudflare answers a solved check with a new one.
+         */
+        fun userAgentMetadataFor(userAgent: String): UserAgentMetadata? {
+            val version = CHROME_VERSION.find(userAgent) ?: return null
+            val major = version.groupValues[1]
+            val full = major + version.groupValues[2].ifEmpty { ".0.0.0" }
+            val mobile = userAgent.contains("Mobile")
+            val platform = clientHintPlatform(userAgent)
+            val platformVersion =
+                when (platform) {
+                    "Android" -> {
+                        Regex("""Android (\d+)""")
+                            .find(userAgent)
+                            ?.groupValues
+                            ?.get(1)
+                            ?.let { "$it.0.0" } ?: ""
+                    }
+
+                    "Windows" -> {
+                        "10.0.0"
+                    }
+
+                    "macOS" -> {
+                        "10.15.7"
+                    }
+
+                    else -> {
+                        ""
+                    }
+                }
+            val desktop = platform != "Android"
+            val brands =
+                listOf(
+                    UserAgentBrandVersion("Chromium", major),
+                    UserAgentBrandVersion("Google Chrome", major),
+                    UserAgentBrandVersion("Not_A Brand", "24"),
+                )
+            return UserAgentMetadata(
+                architecture = if (desktop) "x86" else "",
+                mobile = mobile,
+                model = "",
+                platform = platform,
+                platformVersion = platformVersion,
+                bitness = if (desktop) "64" else "",
+                brands = brands,
+                formFactors = listOf(if (mobile) "Mobile" else "Desktop"),
+                fullVersionList = brands.map { if (it.brand == "Not_A Brand") it.copy(version = "24.0.0.0") else it.copy(version = full) },
+                wow64 = false,
+                fullVersion = full,
+            )
+        }
+
+        /** Akatsuki: navigator.platform as the browser [userAgent] names reports it. */
+        fun navigatorPlatformFor(userAgent: String): String =
+            when (clientHintPlatform(userAgent)) {
+                "Android" -> "Linux armv81"
+                "Windows" -> "Win32"
+                "macOS" -> "MacIntel"
+                else -> "Linux x86_64"
+            }
+
+        private fun clientHintPlatform(userAgent: String): String =
+            when {
+                userAgent.contains("Android") -> "Android"
+                userAgent.contains("Windows") -> "Windows"
+                userAgent.contains("Macintosh") || userAgent.contains("Mac OS X") -> "macOS"
+                userAgent.contains("CrOS") -> "Chrome OS"
+                else -> "Linux"
+            }
+
         // TODO: Should we support basic parsing of UA? Currently if no metadata is provided, metadata and UA will mismatch
         fun defaultUserAgentMetadata() =
             UserAgentMetadata(
