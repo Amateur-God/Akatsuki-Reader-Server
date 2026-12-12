@@ -24,8 +24,9 @@ different IP (see [[Proxy and VPN]]).
 
 ## The check keeps coming back
 
-- Update the server: older versions sent client hints that didn't match the browser's user agent, and Cloudflare
-  answered every solved check with a new one.
+- Update the server. Older versions disguised the server browser as an Android phone, but Cloudflare's check runs in
+  a frame that still saw the real browser, so every solved check was answered with a new one. The browser now uses
+  its own identity, and the server sends each site the user agent its check was solved with.
 - If you use a proxy or VPN, restart the server after changing it, so the browser uses it too. Some VPN exit IPs get a
   check Cloudflare never clears: try with the proxy off to rule that out.
 

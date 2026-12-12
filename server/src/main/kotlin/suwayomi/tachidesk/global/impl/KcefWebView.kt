@@ -14,6 +14,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Cookie
 import okhttp3.HttpUrl
 import org.cef.CefClient
@@ -29,6 +32,7 @@ import org.cef.handler.CefRenderHandlerAdapter
 import org.cef.input.CefTouchEvent
 import org.cef.network.CefCookie
 import org.cef.network.CefCookieManager
+import suwayomi.tachidesk.akatsuki.cloudflare.ClearanceAgents
 import uy.kohesive.injekt.injectLazy
 import xyz.nulldev.androidcompat.webkit.CefHelper
 import xyz.nulldev.androidcompat.webkit.dispose
@@ -137,42 +141,26 @@ class KcefWebView {
 
     private inner class LifeSpanHandler : CefLifeSpanHandlerAdapter() {
         override fun onAfterCreated(browser: CefBrowser) {
-            val ua = System.getProperty("http.agent")
-            logger.debug { "Setting user agent $ua" }
-            // Akatsuki: client hints and navigator.platform that agree with the user agent; a browser that names one
-            // browser in its User-Agent and reports another in its hints never gets past a Cloudflare check
-            val metadata =
-                ua?.let {
-                    xyz.nulldev.androidcompat.webkit.KcefWebSettings
-                        .userAgentMetadataFor(it)
-                }
-            val args =
-                kotlinx.serialization.json
-                    .buildJsonObject {
-                        put("userAgent", kotlinx.serialization.json.JsonPrimitive(ua))
-                        if (metadata != null) {
-                            put(
-                                "userAgentMetadata",
-                                Json.encodeToJsonElement(
-                                    xyz.nulldev.androidcompat.webkit.KcefWebSettings.UserAgentMetadata
-                                        .serializer(),
-                                    metadata,
-                                ),
-                            )
-                            put(
-                                "platform",
-                                kotlinx.serialization.json.JsonPrimitive(
-                                    xyz.nulldev.androidcompat.webkit.KcefWebSettings
-                                        .navigatorPlatformFor(ua),
-                                ),
-                            )
-                        }
-                    }.toString()
-            browser.devToolsClient.executeDevToolsMethod("Emulation.setUserAgentOverride", args).whenComplete { res, ex ->
+            // Akatsuki: the browser keeps its own user agent. An override reaches only the top page, not Cloudflare's
+            // check frame, so the two report different browsers and the check never accepts its own answer. Sites
+            // solved here are sent this browser's user agent instead (ClearanceAgents).
+            browser.devToolsClient.executeDevToolsMethod("Browser.getVersion").whenComplete { res, ex ->
                 if (ex != null) {
-                    logger.error(ex) { "Failed to set user agent" }
+                    logger.warn(ex) { "Could not read the browser's user agent" }
                 } else {
-                    logger.debug { "Successfully set user agent: $res" }
+                    try {
+                        Json
+                            .parseToJsonElement(res)
+                            .jsonObject["userAgent"]
+                            ?.jsonPrimitive
+                            ?.contentOrNull
+                            ?.let {
+                                logger.debug { "Browser user agent $it" }
+                                ClearanceAgents.browserUserAgent = it
+                            }
+                    } catch (e: Exception) {
+                        logger.warn(e) { "Could not read the browser's user agent" }
+                    }
                 }
                 initialized = true
                 initialUrl?.let {
@@ -415,6 +403,25 @@ class KcefWebView {
         logger.trace { "Start cookie flush" }
         CefCookieManager.getGlobalManager().visitAllCookies { it, _, _, _ ->
             try {
+                // Akatsuki: a clearance the server doesn't have yet was earned in this browser
+                if (it.name == "cf_clearance") {
+                    val domain = it.domain.removePrefix(".")
+                    val known =
+                        networkHelper.cookieStore
+                            .get(
+                                HttpUrl
+                                    .Builder()
+                                    .scheme("https")
+                                    .host(domain)
+                                    .build(),
+                            ).any { cookie -> cookie.name == it.name && cookie.value == it.value }
+                    if (!known) {
+                        // Until the browser's user agent is known the clearance is left in the browser, so it is pinned
+                        // on a later flush rather than copied unpinned
+                        if (ClearanceAgents.browserUserAgent == null) return@visitAllCookies true
+                        ClearanceAgents.pinToBrowser(domain)
+                    }
+                }
                 networkHelper.cookieStore.addAll(
                     HttpUrl
                         .Builder()
@@ -826,6 +833,12 @@ class KcefWebView {
         status: Int = 0,
         error: String? = null,
     ) {
+        // Akatsuki: fallback when Browser.getVersion gave no user agent
+        if (ClearanceAgents.browserUserAgent == null) {
+            browser.evaluateJavaScriptDecoded("navigator.userAgent") { ua ->
+                if (!ua.isNullOrBlank() && ClearanceAgents.browserUserAgent == null) ClearanceAgents.browserUserAgent = ua
+            }
+        }
         browser.evaluateJavaScriptDecoded("document.title") {
             logger.trace { "Load finished with title $it" }
             WebView.notifyAllClients(

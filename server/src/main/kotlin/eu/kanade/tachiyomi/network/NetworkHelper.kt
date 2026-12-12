@@ -96,6 +96,8 @@ class NetworkHelper(
                 ).apply {
                     level = HttpLoggingInterceptor.Level.BASIC
                 }
+            // Akatsuki: a site with a Cloudflare clearance gets the user agent that earned it
+            builder.addNetworkInterceptor(suwayomi.tachidesk.akatsuki.cloudflare.ClearanceAgents.PinnedUserAgentInterceptor)
             builder.addNetworkInterceptor(httpLoggingInterceptor)
             // }
 

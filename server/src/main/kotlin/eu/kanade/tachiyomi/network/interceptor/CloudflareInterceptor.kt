@@ -430,6 +430,11 @@ object CFClearance {
                             }.build()
                     }.groupBy { it.domain }
                     .flatMap { (domain, cookies) ->
+                        // Akatsuki: this site's clearance belongs to FlareSolverr's user agent
+                        if (cookies.any { it.name in CloudflareInterceptor.COOKIE_NAMES }) {
+                            suwayomi.tachidesk.akatsuki.cloudflare.ClearanceAgents
+                                .pin(domain, flareSolverResponse.solution.userAgent)
+                        }
                         network.cookieStore.addAll(
                             HttpUrl
                                 .Builder()
