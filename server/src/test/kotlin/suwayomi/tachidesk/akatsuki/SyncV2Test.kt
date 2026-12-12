@@ -206,6 +206,74 @@ class SyncV2Test {
         assertEquals(listOf("/a/1"), chapterUrls(full, "/a"))
     }
 
+    private fun categoryWithId(
+        name: String,
+        order: Long,
+        uid: Long,
+        id: Long,
+        parent: Long = 0,
+    ) = msg(
+        2,
+        listOfNotNull(
+            str(1, name),
+            num(2, order),
+            num(3, id),
+            num(601, 1),
+            num(602, uid),
+            if (parent !=
+                0L
+            ) {
+                num(901, parent)
+            } else {
+                null
+            },
+        ),
+    )
+
+    private fun mangaInIds(
+        url: String,
+        vararg ids: Long,
+    ) = msg(1, listOf(num(1, 42), str(2, url), str(3, "T $url"), num(109, 1)) + ids.map { num(613, it) })
+
+    @Test
+    fun categoryIdsAgreeAcrossDevices() {
+        // both devices number their own categories from id 1 and order 0
+        val a = sync.merge("A", backup(categoryWithId("Reading", 0, 11, 1), mangaInIds("/a", 1)), 0, full = true)
+        sync.merge(
+            "B",
+            backup(categoryWithId("Favs", 0, 21, 1), categoryWithId("Sub", 0, 22, 2, parent = 1), mangaInIds("/b", 1), mangaInIds("/s", 2)),
+            0,
+            full = true,
+        )
+        val answer = sync.merge("A", ByteArray(0), a.cursor, full = true).backup
+        val cats = parsed(answer).messages(2).map { parsed(it) }.associateBy { it.string(1) }
+        assertEquals(
+            3,
+            cats.values
+                .map { it.long(3) }
+                .toSet()
+                .size,
+        )
+        assertEquals(setOf(0L, 1L), setOf(cats.getValue("Reading").long(2), cats.getValue("Favs").long(2)))
+        assertEquals(cats.getValue("Favs").long(3), cats.getValue("Sub").long(901))
+        assertEquals(0L, cats.getValue("Reading").long(901))
+
+        fun categoryOf(url: String) =
+            parsed(answer)
+                .messages(1)
+                .map { parsed(it) }
+                .first { it.string(2) == url }
+                .longs(613)
+                .single()
+        assertEquals(cats.getValue("Reading").long(3), categoryOf("/a"))
+        assertEquals(cats.getValue("Favs").long(3), categoryOf("/b"))
+        assertEquals(cats.getValue("Sub").long(3), categoryOf("/s"))
+        // a device sending the answer back changes no category or manga (only the source entry render added is new)
+        val seq = store.seq()
+        sync.merge("A", answer, store.seq(), full = true)
+        assertTrue(store.all().filter { it.kind == SyncKind.CATEGORY || it.kind == SyncKind.MANGA }.all { it.seq <= seq })
+    }
+
     @Test
     fun aCursorFromAnotherStoreAsksForAFullSync() {
         sync.merge("A", backup(manga("/a")), 0, full = true)

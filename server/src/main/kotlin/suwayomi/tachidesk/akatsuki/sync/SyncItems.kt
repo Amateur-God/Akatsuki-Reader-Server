@@ -82,6 +82,7 @@ object SyncItems {
     private const val M_LAST_MODIFIED = 106
     private const val M_FAVORITE_MODIFIED = 107
     private const val M_VERSION = 109
+    private const val M_CATEGORY_IDS = 613
 
     // BackupChapter
     private const val C_URL = 1
@@ -92,6 +93,8 @@ object SyncItems {
     // BackupCategory
     private const val CAT_NAME = 1
     private const val CAT_ORDER = 2
+    private const val CAT_ID = 3
+    private const val CAT_PARENT = 901
     private const val CAT_VERSION = 601
     private const val CAT_UID = 602
     private const val CAT_LAST_MODIFIED = 603
@@ -133,18 +136,25 @@ object SyncItems {
         val top = ProtoWire.parse(backup)
         val items = ArrayList<SyncItem>()
 
+        // A device's category ids (manga categoryIds, category parentId) mean nothing elsewhere: links are kept as keys.
+        val parsedCategories = top.messages(B_CATEGORY).map { raw -> raw to ProtoWire.parse(raw) }
+        val idToKey = HashMap<Long, String>()
         val orderToKey = HashMap<Long, String>()
-        for (raw in top.messages(B_CATEGORY)) {
-            val c = ProtoWire.parse(raw)
+        for ((_, c) in parsedCategories) {
             val key = categoryKey(c.long(CAT_UID), c.string(CAT_NAME))
-            orderToKey[c.long(CAT_ORDER)] = key
+            if (c.long(CAT_ID) != 0L) idToKey[c.long(CAT_ID)] = key
+            // orders are numbered per parent; the old order-only link can only mean a top-level category
+            if (c.long(CAT_PARENT) == 0L) orderToKey[c.long(CAT_ORDER)] = key
+        }
+        for ((raw, c) in parsedCategories) {
             items +=
                 SyncItem(
                     SyncKind.CATEGORY,
-                    key,
+                    categoryKey(c.long(CAT_UID), c.string(CAT_NAME)),
                     name = c.string(CAT_NAME),
                     version = c.long(CAT_VERSION),
                     modifiedAt = c.long(CAT_LAST_MODIFIED),
+                    refs = listOfNotNull(idToKey[c.long(CAT_PARENT)].takeIf { c.long(CAT_PARENT) != 0L }).toMutableList(),
                     payload = raw,
                 )
         }
@@ -154,7 +164,13 @@ object SyncItems {
             val url = m.string(M_URL)
             if (url.isEmpty()) continue
             val key = mangaKey(m.long(M_SOURCE), url)
-            val refs = m.longs(M_CATEGORIES).mapNotNullTo(mutableListOf()) { orderToKey[it] }
+            val ids = m.longs(M_CATEGORY_IDS)
+            val refs =
+                if (ids.isNotEmpty() && ids.all { it in idToKey }) {
+                    ids.mapTo(mutableListOf()) { idToKey.getValue(it) }
+                } else {
+                    m.longs(M_CATEGORIES).mapNotNullTo(mutableListOf()) { orderToKey[it] }
+                }.distinct().toMutableList()
             items +=
                 SyncItem(
                     SyncKind.MANGA,
@@ -162,7 +178,7 @@ object SyncItems {
                     version = m.long(M_VERSION),
                     modifiedAt = m.long(M_LAST_MODIFIED),
                     refs = refs,
-                    payload = ProtoWire.encode(m.without(M_CHAPTERS, M_HISTORY, M_CATEGORIES)),
+                    payload = ProtoWire.encode(m.without(M_CHAPTERS, M_HISTORY, M_CATEGORIES, M_CATEGORY_IDS)),
                 )
             for (chRaw in m.messages(M_CHAPTERS)) {
                 val ch = ProtoWire.parse(chRaw)
@@ -243,31 +259,52 @@ object SyncItems {
         val live = items.filter { !it.deleted }
         val out = ArrayList<ProtoField>()
 
-        val categories =
-            live
-                .filter { it.kind == SyncKind.CATEGORY }
-                .map { item ->
-                    var fields = ProtoWire.parse(item.payload)
-                    val uid =
-                        item.key
-                            .removePrefix("uid:")
-                            .takeIf { item.key.startsWith("uid:") }
-                            ?.toLongOrNull()
-                    if (uid != null && uid != 0L && fields.long(CAT_UID) != uid) {
-                        fields = fields.without(CAT_UID) + ProtoWire.varintField(CAT_UID, uid)
-                    }
-                    Triple(item.key, fields.long(CAT_ORDER), ProtoWire.encode(fields))
-                }.sortedBy { it.second }
-        val keyToOrder = categories.associate { it.first to it.second }
-        categories.forEach { out += ProtoWire.messageField(B_CATEGORY, it.third) }
+        // Ids, parents and orders are made afresh so they agree within this backup: ids from 1, orders 0.. per parent.
+        val liveCategories = live.filter { it.kind == SyncKind.CATEGORY }
+        val categoryFields = liveCategories.associate { it.key to ProtoWire.parse(it.payload) }
+        val liveCategoryKeys = categoryFields.keys
+
+        fun parentOf(item: SyncItem) = item.refs.firstOrNull()?.takeIf { it in liveCategoryKeys && it != item.key } ?: ""
+        val byParent =
+            liveCategories
+                .groupBy { parentOf(it) }
+                .mapValues { (_, cats) ->
+                    cats.sortedWith(compareBy({ categoryFields.getValue(it.key).long(CAT_ORDER) }, { it.name }, { it.key }))
+                }
+        val sorted = (byParent[""].orEmpty()).flatMap { root -> listOf(root) + byParent[root.key].orEmpty() }
+        val keyToId = HashMap<String, Long>()
+        val keyToOrder = HashMap<String, Long>()
+        // a child whose parent is itself a child (not allowed by the app) is kept at the top level
+        val placed = sorted.toMutableList().also { list -> liveCategories.filter { it !in list }.forEach { list += it } }
+        placed.forEachIndexed { i, it -> keyToId[it.key] = i + 1L }
+        byParent.values.forEach { cats -> cats.forEachIndexed { i, it -> keyToOrder[it.key] = i.toLong() } }
+        for (item in placed) {
+            val parent = parentOf(item).takeIf { p -> byParent[""].orEmpty().any { it.key == p } }
+            var fields = categoryFields.getValue(item.key).without(CAT_ID, CAT_ORDER, CAT_PARENT)
+            val uid =
+                item.key
+                    .removePrefix("uid:")
+                    .takeIf { item.key.startsWith("uid:") }
+                    ?.toLongOrNull()
+            if (uid != null && uid != 0L && fields.long(CAT_UID) != uid) {
+                fields = fields.without(CAT_UID) + ProtoWire.varintField(CAT_UID, uid)
+            }
+            fields = fields + ProtoWire.varintField(CAT_ORDER, keyToOrder.getValue(item.key)) +
+                ProtoWire.varintField(CAT_ID, keyToId.getValue(item.key))
+            if (parent != null) fields = fields + ProtoWire.varintField(CAT_PARENT, keyToId.getValue(parent))
+            out += ProtoWire.messageField(B_CATEGORY, ProtoWire.encode(fields.sortedBy { it.number }))
+        }
 
         val chaptersByManga = live.filter { it.kind == SyncKind.CHAPTER }.groupBy { it.parentKey }
         val historyByManga = live.filter { it.kind == SyncKind.HISTORY }.groupBy { it.parentKey }
 
         val mangaSources = LinkedHashSet<Long>()
         for (item in live.filter { it.kind == SyncKind.MANGA }) {
-            val fields = ProtoWire.parse(item.payload).without(M_CHAPTERS, M_HISTORY, M_CATEGORIES).toMutableList()
-            item.refs.mapNotNull { keyToOrder[it] }.forEach { fields += ProtoWire.varintField(M_CATEGORIES, it) }
+            val fields =
+                ProtoWire.parse(item.payload).without(M_CHAPTERS, M_HISTORY, M_CATEGORIES, M_CATEGORY_IDS).toMutableList()
+            val refs = item.refs.filter { it in keyToId }
+            refs.forEach { fields += ProtoWire.varintField(M_CATEGORIES, keyToOrder.getValue(it)) }
+            refs.forEach { fields += ProtoWire.varintField(M_CATEGORY_IDS, keyToId.getValue(it)) }
             chaptersByManga[item.key]
                 .orEmpty()
                 .map { ch ->
@@ -324,7 +361,7 @@ object SyncItems {
             when (kind) {
                 SyncKind.MANGA -> intArrayOf(M_LAST_MODIFIED, M_FAVORITE_MODIFIED, M_HISTORY)
                 SyncKind.CHAPTER -> intArrayOf(C_LAST_MODIFIED)
-                SyncKind.CATEGORY -> intArrayOf(CAT_LAST_MODIFIED, CAT_UID)
+                SyncKind.CATEGORY -> intArrayOf(CAT_LAST_MODIFIED, CAT_UID, CAT_ID, CAT_PARENT)
                 else -> return false
             }
         return try {

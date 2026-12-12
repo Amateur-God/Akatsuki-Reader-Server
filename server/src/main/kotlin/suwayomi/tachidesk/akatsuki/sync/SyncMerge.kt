@@ -138,7 +138,7 @@ object SyncMerge {
         it: SyncItem,
         cur: SyncItem,
     ) {
-        if (SyncItems.sameContent(it.kind, it.payload, cur.payload)) return
+        if (SyncItems.sameContent(it.kind, it.payload, cur.payload) && it.refs == cur.refs) return
         val mine = SyncItems.normalizeTimestamp(it.modifiedAt)
         val theirs = SyncItems.normalizeTimestamp(cur.modifiedAt)
         when {
