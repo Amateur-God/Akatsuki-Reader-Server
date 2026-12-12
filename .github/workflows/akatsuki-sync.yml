@@ -173,11 +173,17 @@ jobs:
           .github/akatsuki/changelog.sh notes.md
           cat notes.md
 
+
+      - name: Remember the built commit
+        id: built
+        # the branch may have moved on while this built: tag what was built, so the next notes are right
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
       - name: Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.version.outputs.tag }}
-          target_commitish: ${{ env.BRANCH }}
+          target_commitish: ${{ steps.built.outputs.sha }}
           name: Akatsuki Reader Server ${{ steps.version.outputs.tag }}
           body_path: notes.md
           files: out/*.jar
