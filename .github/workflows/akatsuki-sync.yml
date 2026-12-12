@@ -157,17 +157,29 @@ jobs:
           cp "$(ls server/build/*.jar | grep -v -- '-plain' | head -n1)" "out/akatsuki-server-${{ steps.version.outputs.tag }}.jar"
           ls -l out
 
+      # Our changes since the previous release, and upstream's when the base moved
+      - name: Write the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_REPO: Suwayomi/Suwayomi-Server
+          BASE_TAG: ${{ needs.sync.outputs.tag }}
+        run: |
+          {
+            echo "Akatsuki Reader Server, based on Suwayomi-Server (upstream base: \`$BASE_TAG\`)."
+            echo
+            echo "Ubuntu install or update: \`curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/akatsuki/deploy/akatsuki-install.sh | sudo bash\`"
+            echo "Docker: \`ghcr.io/$GITHUB_REPOSITORY_OWNER/akatsuki-reader-server:latest\` (see deploy/docker-compose.yml)"
+          } > notes.md
+          .github/akatsuki/changelog.sh notes.md
+          cat notes.md
+
       - name: Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           target_commitish: ${{ env.BRANCH }}
           name: Akatsuki Reader Server ${{ steps.version.outputs.tag }}
-          body: |
-            Akatsuki Reader Server, based on Suwayomi-Server (upstream base: `${{ needs.sync.outputs.tag }}`).
-
-            Ubuntu install or update: `curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/akatsuki/deploy/akatsuki-install.sh | sudo bash`
-            Docker: `ghcr.io/${{ github.repository_owner }}/akatsuki-reader-server:latest` (see deploy/docker-compose.yml)
+          body_path: notes.md
           files: out/*.jar
 
       - name: Build and push the Docker image
