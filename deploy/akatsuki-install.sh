@@ -261,7 +261,9 @@ PrivateTmp=true
 EnvironmentFile=$CONF_DIR/env
 WorkingDirectory=$DATA_DIR
 # A virtual display for the server's browser and FlareSolverr's Chromium.
-ExecStart=/usr/bin/xvfb-run -a -s "-screen 0 1280x1024x24" /usr/bin/java -Xmx1g -Djava.awt.headless=false \\
+# Memory: up to 40% of the machine's RAM (a fixed 1 GB was too little for a big library and the server spent its
+# time collecting garbage). An -Xmx in AKATSUKI_OPTS in $CONF_DIR/env overrides it.
+ExecStart=/usr/bin/xvfb-run -a -s "-screen 0 1280x1024x24" /usr/bin/java -XX:MaxRAMPercentage=40 -Djava.awt.headless=false \\
   -Dsuwayomi.tachidesk.config.server.rootDir=$DATA_DIR \$AKATSUKI_OPTS -jar $INSTALL_DIR/akatsuki-server.jar
 Restart=always
 RestartSec=10
