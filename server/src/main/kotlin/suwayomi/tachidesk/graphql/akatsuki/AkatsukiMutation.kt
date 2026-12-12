@@ -58,6 +58,25 @@ class AkatsukiMutation {
         return currentAkatsukiSettings()
     }
 
+    /** Asks the server's updater to install the newest release; the server restarts when it is done. */
+    @RequireAuth
+    @RequirePermissions(UserPermission.MANAGE_SETTINGS)
+    fun akatsukiUpdateServer(): AkatsukiServerUpdate =
+        suwayomi.tachidesk.akatsuki.ServerSelfUpdate
+            .request()
+            .toType()
+
+    /** Replaces the sync API key; devices set up with the old one must be set up again. */
+    @RequireAuth
+    @RequirePermissions(UserPermission.MANAGE_SETTINGS)
+    fun akatsukiResetSyncKey(): AkatsukiSyncHost =
+        AkatsukiSyncHost(
+            path = "/api/sync",
+            apiKey =
+                suwayomi.tachidesk.akatsuki.sync.SyncHost
+                    .resetApiKey(),
+        )
+
     /** Checks GitHub for a newer FlareSolverr now. Returns the version it switched to, or null. */
     @RequireAuth
     @RequirePermissions(UserPermission.MANAGE_SETTINGS)

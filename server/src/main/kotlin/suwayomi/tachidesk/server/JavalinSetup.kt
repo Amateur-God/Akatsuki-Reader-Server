@@ -142,6 +142,9 @@ object JavalinSetup {
 
                         OpdsAPI.defineEndpoints()
                         GraphQL.defineEndpoints()
+                        // Akatsuki: SyncYomi host for the app's sync, with its own API key
+                        suwayomi.tachidesk.akatsuki.sync.SyncHost
+                            .defineEndpoints()
 
                         after { ctx ->
                             // If not matched, the request was for an invalid endpoint
@@ -271,7 +274,10 @@ object JavalinSetup {
             val isPreFlight = ctx.method() == HandlerType.OPTIONS
             val isApi = ctx.path().startsWith(ServerSubpath.maybeAddAsPrefix("/api/"))
 
-            val requiresAuthentication = !isPreFlight && !isPageIcon && !isWebManifest
+            // Akatsuki: the SyncYomi endpoints check their own API key, as the app's SyncYomi client sends no login
+            val isSyncHost = ctx.path().startsWith(ServerSubpath.maybeAddAsPrefix("/api/sync/"))
+
+            val requiresAuthentication = !isPreFlight && !isPageIcon && !isWebManifest && !isSyncHost
             if (!requiresAuthentication) {
                 return@beforeMatched
             }

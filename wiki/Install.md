@@ -25,11 +25,12 @@ Open `http://<server-ip>:4567` for the WebUI.
 
 ## Updating
 
-The timer checks for a new release once a day. To update now, run the install command again, or:
+The timer checks for a new release once a day. To update now:
 
-```bash
-sudo /usr/local/bin/akatsuki-server-update
-```
+- **From the WebUI:** when a new version is out, the WebUI offers **Update now** (also under **Settings → About**).
+  The server installs it and restarts; reload the page after a minute or two. Servers installed before this existed
+  need the install command run once more to allow it.
+- **From a terminal:** run the install command again, or `sudo /usr/local/bin/akatsuki-server-update`.
 
 Both keep your data and settings. The log's first line shows the running version, for example
 `Running Akatsuki-Reader-Server v2.4.2373-akatsuki.21`.

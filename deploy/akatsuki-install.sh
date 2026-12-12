@@ -118,6 +118,8 @@ set -euo pipefail
 REPO="${AKATSUKI_REPO:-Amateur-God/Akatsuki-Reader-Server}"
 INSTALL_DIR=/opt/akatsuki-server
 API="${AKATSUKI_GITHUB_API:-https://api.github.com}"
+# An update asked for from the WebUI (see akatsuki-server-update.path): taken now, so it never repeats.
+rm -f /var/lib/akatsuki-server/akatsuki-update-requested
 release_json="$(curl -fsSL "$API/repos/$REPO/releases/latest")" || {
   echo "Could not read the latest release of $REPO (no release yet, or GitHub rate limit)." >&2
   exit 1
@@ -218,6 +220,20 @@ Type=oneshot
 ExecStart=/usr/local/bin/akatsuki-server-update
 EOF
 
+# "Update now" in the WebUI: the server, which can't replace its own jar, writes a request file into its data
+# folder, and this starts the updater as root.
+cat > /etc/systemd/system/akatsuki-server-update.path <<EOF
+[Unit]
+Description=Update the Akatsuki Reader Server when the WebUI asks
+
+[Path]
+PathExists=$DATA_DIR/akatsuki-update-requested
+Unit=akatsuki-server-update.service
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
 cat > /etc/systemd/system/akatsuki-server-update.timer <<'EOF'
 [Unit]
 Description=Daily update check for the Akatsuki Reader Server
@@ -233,6 +249,7 @@ EOF
 
 systemctl daemon-reload
 systemctl enable --now akatsuki-server-update.timer
+systemctl enable --now akatsuki-server-update.path
 systemctl enable akatsuki-server
 systemctl restart akatsuki-server
 

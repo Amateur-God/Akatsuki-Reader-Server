@@ -74,7 +74,38 @@ fun currentAkatsukiSettings(): AkatsukiSettingsType =
         )
     }
 
+data class AkatsukiServerUpdate(
+    val canUpdate: Boolean,
+    val reason: String?,
+    val requested: Boolean,
+)
+
+fun suwayomi.tachidesk.akatsuki.ServerSelfUpdate.State.toType() = AkatsukiServerUpdate(canUpdate, reason, requested)
+
+data class AkatsukiSyncHost(
+    /** Path of the SyncYomi API on this server, relative to the server address. */
+    val path: String,
+    val apiKey: String,
+)
+
 class AkatsukiQuery {
+    /** Whether the WebUI can update this server, and why not. */
+    @RequireAuth
+    fun akatsukiServerUpdate(): AkatsukiServerUpdate =
+        suwayomi.tachidesk.akatsuki.ServerSelfUpdate
+            .state()
+            .toType()
+
+    /** The SyncYomi API key for the app's SyncYomi sync with this server. */
+    @RequireAuth
+    fun akatsukiSyncHost(): AkatsukiSyncHost =
+        AkatsukiSyncHost(
+            path = "/api/sync",
+            apiKey =
+                suwayomi.tachidesk.akatsuki.sync.SyncHost
+                    .apiKey(),
+        )
+
     /** Lets clients detect an Akatsuki server. Needs no login so the app can probe before asking for credentials. */
     fun akatsukiCapabilities(): AkatsukiCapabilities =
         AkatsukiCapabilities(
@@ -87,6 +118,8 @@ class AkatsukiQuery {
                     "managed-flaresolverr",
                     "cloudflare-challenges",
                     "manga-by-url",
+                    "sync-host",
+                    "server-update",
                 ),
         )
 
