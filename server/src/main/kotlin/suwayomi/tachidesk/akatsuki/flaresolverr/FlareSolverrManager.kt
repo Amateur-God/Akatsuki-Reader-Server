@@ -65,6 +65,9 @@ object FlareSolverrManager {
 
     private const val EXTERNAL = "running (already on the port)"
 
+    @Volatile
+    private var lastFailure: String? = null
+
     private val baseDir by lazy { File(applicationDirs.dataRoot, "flaresolverr") }
     private val currentFile by lazy { File(baseDir, "current") }
     private val logFile by lazy { File(baseDir, "flaresolverr.log") }
@@ -201,6 +204,10 @@ object FlareSolverrManager {
                     pointServerAtManagedInstance()
                 } else {
                     logger.warn { "FlareSolverr $version did not become healthy, restarting in $backoff" }
+                    if (status == "unhealthy") {
+                        lastFailure = "not answering after 2 minutes: ${lastLogLines(1)}".take(300)
+                        status = lastFailure!!
+                    }
                     stopProcess()
                     delay(backoff)
                     backoff = (backoff * 2).coerceAtMost(10.minutes)
@@ -415,7 +422,8 @@ object FlareSolverrManager {
         val dir = versionDir(version)
         val executable = File(dir, platform.executable)
         logger.info { "Starting FlareSolverr $version on $localUrl" }
-        status = "starting"
+        // A start that keeps failing shows why in the status, not a "starting" that never ends
+        status = lastFailure?.let { "starting again; last try $it" } ?: "starting"
         process =
             ProcessBuilder(executable.absolutePath)
                 .directory(executable.parentFile)
@@ -427,16 +435,23 @@ object FlareSolverrManager {
                     environment()["PORT"] = AkatsukiSettings.value.flareSolverrPort.toString()
                     environment()["LOG_LEVEL"] = "info"
                     environment()["HEADLESS"] = "true"
+                    // Its Chrome driver keeps files in the home folder; a service user's may be missing or read-only
+                    val home = File(baseDir, "home").apply { mkdirs() }.absolutePath
+                    environment()["HOME"] = home
+                    environment()["XDG_CONFIG_HOME"] = "$home/.config"
+                    environment()["XDG_CACHE_HOME"] = "$home/.cache"
+                    environment()["XDG_DATA_HOME"] = "$home/.local/share"
                 }.start()
         runningVersion = version
     }
 
     /** The end of FlareSolverr's own log, to say why it stopped. */
-    private fun lastLogLines(): String =
+    private fun lastLogLines(count: Int = 5): String =
         runCatching {
             logFile
                 .readLines()
-                .takeLast(5)
+                .filter { it.isNotBlank() }
+                .takeLast(count)
                 .joinToString(" | ")
         }.getOrDefault("no log")
 
@@ -462,8 +477,17 @@ object FlareSolverrManager {
 
     private suspend fun awaitHealthy(): Boolean {
         repeat(60) {
-            if (process?.isAlive != true) return false
+            val starting = process
+            if (starting?.isAlive != true) {
+                // Say why: the restart that follows clears the process, so the exit would otherwise go unlogged
+                val code = starting?.let { runCatching { it.exitValue() }.getOrNull() }
+                logger.warn { "FlareSolverr exited while starting (code $code): ${lastLogLines()}" }
+                lastFailure = "exited while starting (code $code): ${lastLogLines(1)}".take(300)
+                status = lastFailure!!
+                return false
+            }
             if (isHealthy()) {
+                lastFailure = null
                 status = "running"
                 return true
             }
