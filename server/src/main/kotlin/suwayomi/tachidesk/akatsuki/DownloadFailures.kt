@@ -29,5 +29,11 @@ object DownloadFailures {
     /** One line for the log, without the stack trace. */
     fun summary(e: Throwable): String = e.message?.takeIf { it.isNotBlank() } ?: e::class.simpleName ?: "Unknown error"
 
+    /**
+     * A source's own failure (blocked, a Cloudflare check, a network or HTTP error), as opposed to a server fault:
+     * logged as one line, since its stack trace only shows the source's request chain.
+     */
+    fun isSourceFailure(e: Throwable): Boolean = causes(e).any { it is java.io.IOException }
+
     private fun causes(e: Throwable): Sequence<Throwable> = generateSequence(e) { it.cause.takeIf { cause -> cause !== it } }.take(10)
 }

@@ -61,10 +61,21 @@ class TachideskGraphQLServer(
                     val sourceLocation = handlerParameters.sourceLocation
                     val path = handlerParameters.path
 
-                    when (exception) {
+                    when {
                         // expected rejections (e.g. an expired token), not server faults
-                        is UnauthorizedException, is ForbiddenException -> {
+                        exception is UnauthorizedException || exception is ForbiddenException -> {
                             logger.debug { "GraphQL field $path rejected: ${exception.message}" }
+                        }
+
+                        // Akatsuki: a source's network, HTTP or Cloudflare failure is one line; the trace is at debug
+                        suwayomi.tachidesk.akatsuki.DownloadFailures
+                            .isSourceFailure(exception) -> {
+                            logger.warn {
+                                "GraphQL field $path: source failed: ${suwayomi.tachidesk.akatsuki.DownloadFailures.summary(
+                                    exception,
+                                )}"
+                            }
+                            logger.debug(exception) { "GraphQL field $path failed" }
                         }
 
                         else -> {
