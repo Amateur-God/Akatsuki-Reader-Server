@@ -1,11 +1,11 @@
 package suwayomi.tachidesk.global.impl
 
 import eu.kanade.tachiyomi.network.GET
-import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.network.awaitSuccess
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import suwayomi.tachidesk.manga.impl.util.network.await
+import suwayomi.tachidesk.akatsuki.vpn.DirectFirst
 import uy.kohesive.injekt.injectLazy
 
 /*
@@ -27,17 +27,19 @@ object AppUpdate {
     private const val LATEST_RELEASE_URL = "https://api.github.com/repos/Amateur-God/Akatsuki-Reader-Server/releases/latest"
 
     private val json: Json by injectLazy()
-    private val network: NetworkHelper by injectLazy()
 
     suspend fun checkUpdate(): List<UpdateDataClass> {
         val latest =
             json
                 .parseToJsonElement(
-                    network.client
-                        .newCall(GET(LATEST_RELEASE_URL))
-                        .await()
-                        .body
-                        .string(),
+                    // Akatsuki: not through the source VPN, whose shared exits GitHub rate-limits
+                    DirectFirst.request { client ->
+                        client
+                            .newCall(GET(LATEST_RELEASE_URL))
+                            .awaitSuccess()
+                            .body
+                            .string()
+                    },
                 ).jsonObject
         // The WebUI shows an update when this tag differs from the server's version, which is our release tag
         val update =

@@ -10,7 +10,6 @@ package suwayomi.tachidesk.server.util
 import android.app.Application
 import android.content.Context
 import eu.kanade.tachiyomi.network.GET
-import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.util.lang.launchIO
 import io.github.oshai.kotlinlogging.KLogger
@@ -41,6 +40,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import net.lingala.zip4j.ZipFile
+import suwayomi.tachidesk.akatsuki.vpn.DirectFirst
 import suwayomi.tachidesk.graphql.types.AboutWebUI
 import suwayomi.tachidesk.graphql.types.UpdateState
 import suwayomi.tachidesk.graphql.types.UpdateState.DOWNLOADING
@@ -61,8 +61,6 @@ import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
 import java.io.File
 import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Date
@@ -94,7 +92,6 @@ object WebInterfaceManager {
     val isSetupComplete = MutableStateFlow(false)
 
     private val json: Json by injectLazy()
-    private val network: NetworkHelper by injectLazy()
 
     private val CACHE_DURATION = 5.minutes
     private val versionMappingCache = Cache.Builder<String, JsonArray>().expireAfterWrite(CACHE_DURATION).build()
@@ -586,12 +583,14 @@ object WebInterfaceManager {
     ): String =
         try {
             executeWithRetry(KotlinLogging.logger("${logger.name} fetchMD5SumFor(flavor= ${flavor.uiName}, version= $version)"), {
-                network.client
-                    .newCall(GET("${getDownloadUrlFor(flavor, version)}/md5sum"))
-                    .awaitSuccess()
-                    .body
-                    .string()
-                    .trim()
+                DirectFirst.request { client ->
+                    client
+                        .newCall(GET("${getDownloadUrlFor(flavor, version)}/md5sum"))
+                        .awaitSuccess()
+                        .body
+                        .string()
+                        .trim()
+                }
             })
         } catch (_: Exception) {
             ""
@@ -608,11 +607,13 @@ object WebInterfaceManager {
                 KotlinLogging.logger("${logger.name} fetchPreviewVersion(${flavor.uiName})"),
                 {
                     val releaseInfoJson =
-                        network.client
-                            .newCall(GET(flavor.latestReleaseInfoUrl))
-                            .awaitSuccess()
-                            .body
-                            .string()
+                        DirectFirst.request { client ->
+                            client
+                                .newCall(GET(flavor.latestReleaseInfoUrl))
+                                .awaitSuccess()
+                                .body
+                                .string()
+                        }
                     Json.decodeFromString<JsonObject>(releaseInfoJson)["tag_name"]?.jsonPrimitive?.content
                         ?: throw Exception("Failed to get the preview version tag")
                 },
@@ -626,11 +627,13 @@ object WebInterfaceManager {
                 {
                     json
                         .parseToJsonElement(
-                            network.client
-                                .newCall(GET(flavor.versionMappingUrl))
-                                .awaitSuccess()
-                                .body
-                                .string(),
+                            DirectFirst.request { client ->
+                                client
+                                    .newCall(GET(flavor.versionMappingUrl))
+                                    .awaitSuccess()
+                                    .body
+                                    .string()
+                            },
                         ).jsonArray
                 },
             )
@@ -777,13 +780,28 @@ object WebInterfaceManager {
 
         val data = ByteArray(1024)
 
+        // Akatsuki: through OkHttp, directly first, not through the source VPN (see DirectFirst)
+        DirectFirst.request { client ->
+            client.newCall(GET(url)).awaitSuccess().use { response ->
+                writeZip(flavor, zipFile, data, response.body.contentLength().toInt(), response.body.byteStream(), updateProgress)
+            }
+        }
+
+        if (!isDownloadValid(flavor, filePath)) {
+            throw Exception("Download is invalid")
+        }
+    }
+
+    private fun writeZip(
+        flavor: WebUIFlavor,
+        zipFile: File,
+        data: ByteArray,
+        contentLength: Int,
+        body: java.io.InputStream,
+        updateProgress: (progress: Int) -> Unit,
+    ) {
         zipFile.outputStream().use { webUIZipFileOut ->
-
-            val connection = URI.create(url).toURL().openConnection() as HttpURLConnection
-            connection.connect()
-            val contentLength = connection.contentLength
-
-            connection.inputStream.buffered().use { inp ->
+            body.buffered().use { inp ->
                 var totalCount = 0
 
                 print("downloadVersionZipFile(${flavor.uiName}): Download progress: % 00")
@@ -806,10 +824,6 @@ object WebInterfaceManager {
                 println()
                 logger.info { "downloadVersionZipFile(${flavor.uiName}): Downloading WebUI Done." }
             }
-        }
-
-        if (!isDownloadValid(flavor, filePath)) {
-            throw Exception("Download is invalid")
         }
     }
 
