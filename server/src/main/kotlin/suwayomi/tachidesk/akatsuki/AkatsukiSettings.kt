@@ -24,6 +24,11 @@ data class AkatsukiSettingsData(
     val flareSolverrAutoUpdate: Boolean = true,
     /** Local port the managed FlareSolverr listens on. */
     val flareSolverrPort: Int = 8191,
+    /**
+     * Let other machines and containers use the managed FlareSolverr (it listens on 0.0.0.0, not only 127.0.0.1).
+     * FlareSolverr has no login, so only turn this on for a private network.
+     */
+    val flareSolverrShared: Boolean = false,
 )
 
 object AkatsukiSettings {
@@ -44,10 +49,18 @@ object AkatsukiSettings {
     val value: AkatsukiSettingsData
         get() = cached ?: load().withEnvironmentOverrides().also { cached = it }
 
-    /** AKATSUKI_FLARESOLVERR_MANAGED=false switches the managed FlareSolverr off (Docker runs its own). */
+    /**
+     * AKATSUKI_FLARESOLVERR_MANAGED=false switches the managed FlareSolverr off (Docker runs its own).
+     * AKATSUKI_FLARESOLVERR_SHARED=true lets other machines use it.
+     */
     private fun AkatsukiSettingsData.withEnvironmentOverrides(): AkatsukiSettingsData {
-        val managed = System.getenv("AKATSUKI_FLARESOLVERR_MANAGED")?.lowercase()?.toBooleanStrictOrNull()
-        return if (managed != null) copy(flareSolverrManaged = managed) else this
+        fun env(name: String) = System.getenv(name)?.lowercase()?.toBooleanStrictOrNull()
+        val managed = env("AKATSUKI_FLARESOLVERR_MANAGED")
+        val shared = env("AKATSUKI_FLARESOLVERR_SHARED")
+        return copy(
+            flareSolverrManaged = managed ?: flareSolverrManaged,
+            flareSolverrShared = shared ?: flareSolverrShared,
+        )
     }
 
     @Synchronized

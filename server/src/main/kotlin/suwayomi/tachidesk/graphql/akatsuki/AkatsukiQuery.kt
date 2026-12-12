@@ -37,6 +37,7 @@ data class AkatsukiSettingsType(
     val flareSolverrManaged: Boolean,
     val flareSolverrAutoUpdate: Boolean,
     val flareSolverrPort: Int,
+    val flareSolverrShared: Boolean,
 )
 
 data class AkatsukiFlareSolverrStatus(
@@ -69,6 +70,7 @@ fun currentAkatsukiSettings(): AkatsukiSettingsType =
             flareSolverrManaged = it.flareSolverrManaged,
             flareSolverrAutoUpdate = it.flareSolverrAutoUpdate,
             flareSolverrPort = it.flareSolverrPort,
+            flareSolverrShared = it.flareSolverrShared,
         )
     }
 

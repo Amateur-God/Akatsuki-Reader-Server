@@ -30,6 +30,7 @@ class AkatsukiMutation {
         val flareSolverrManaged: Boolean? = null,
         val flareSolverrAutoUpdate: Boolean? = null,
         val flareSolverrPort: Int? = null,
+        val flareSolverrShared: Boolean? = null,
     )
 
     @RequireAuth
@@ -43,10 +44,16 @@ class AkatsukiMutation {
                     flareSolverrManaged = patch.flareSolverrManaged ?: current.flareSolverrManaged,
                     flareSolverrAutoUpdate = patch.flareSolverrAutoUpdate ?: current.flareSolverrAutoUpdate,
                     flareSolverrPort = patch.flareSolverrPort?.takeIf { it in 1..65535 } ?: current.flareSolverrPort,
+                    flareSolverrShared = patch.flareSolverrShared ?: current.flareSolverrShared,
                 )
             }
-        if (before.flareSolverrManaged != after.flareSolverrManaged || before.flareSolverrPort != after.flareSolverrPort) {
-            if (after.flareSolverrManaged) FlareSolverrManager.start() else FlareSolverrManager.stop()
+        if (before.flareSolverrManaged != after.flareSolverrManaged ||
+            before.flareSolverrPort != after.flareSolverrPort ||
+            before.flareSolverrShared != after.flareSolverrShared
+        ) {
+            // a running FlareSolverr keeps its port and address, so stop it before starting again
+            FlareSolverrManager.stop()
+            if (after.flareSolverrManaged) FlareSolverrManager.start()
         }
         return currentAkatsukiSettings()
     }

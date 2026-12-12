@@ -149,6 +149,13 @@ class AkatsukiGraphQLTest : GraphQLTest() {
     }
 
     @Test
+    fun flareSolverrIsNotSharedUnlessAskedTo() {
+        val result = graphql("{ akatsukiSettings { flareSolverrShared } }")
+        result.assertNoErrors()
+        assertEquals(false, result.dataPath("akatsukiSettings", "flareSolverrShared"))
+    }
+
+    @Test
     fun settingsCanBeToggled() {
         val update =
             """

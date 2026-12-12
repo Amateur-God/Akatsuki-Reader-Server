@@ -422,7 +422,8 @@ object FlareSolverrManager {
                 .redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.appendTo(logFile.also { trimLog(it) }))
                 .apply {
-                    environment()["HOST"] = "127.0.0.1"
+                    // Akatsuki: shared, other machines and containers can use it too
+                    environment()["HOST"] = if (AkatsukiSettings.value.flareSolverrShared) "0.0.0.0" else "127.0.0.1"
                     environment()["PORT"] = AkatsukiSettings.value.flareSolverrPort.toString()
                     environment()["LOG_LEVEL"] = "info"
                     environment()["HEADLESS"] = "true"
