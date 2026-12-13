@@ -113,13 +113,25 @@ printf 'SERVICE_USER=%s\nSERVICE_GROUP=%s\n' "$SERVICE_USER" "$SERVICE_GROUP" > 
 echo "==> Installing the updater"
 install -m 0755 /dev/stdin /usr/local/bin/akatsuki-server-update <<'UPDATER'
 #!/usr/bin/env bash
-# Downloads the newest Akatsuki server release if it is not installed yet. Restarts the service after an update.
+# Downloads the newest Akatsuki server release if it is not installed yet, keeps this updater and the service file
+# in step with that release, and restarts the service when anything changed.
+#
+# The service file: changes made with `systemctl edit akatsuki-server` live in a drop-in
+# (/etc/systemd/system/akatsuki-server.service.d/) and are never touched. A service file changed in place
+# (`systemctl edit --full`, or by hand) is left alone; AKATSUKI_REPLACE_UNIT=1 replaces it anyway.
 set -euo pipefail
 REPO="${AKATSUKI_REPO:-Amateur-God/Akatsuki-Reader-Server}"
 INSTALL_DIR=/opt/akatsuki-server
+DATA_DIR=/var/lib/akatsuki-server
+CONF_DIR=/etc/akatsuki-server
+UNIT=/etc/systemd/system/akatsuki-server.service
+# A copy of the service file this updater last wrote, to tell it from one changed since.
+UNIT_WRITTEN="$INSTALL_DIR/akatsuki-server.service.written"
 API="${AKATSUKI_GITHUB_API:-https://api.github.com}"
+RAW="${AKATSUKI_GITHUB_RAW:-https://raw.githubusercontent.com}"
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 # An update asked for from the WebUI (see akatsuki-server-update.path): taken now, so it never repeats.
-rm -f /var/lib/akatsuki-server/akatsuki-update-requested
+rm -f "$DATA_DIR/akatsuki-update-requested"
 release_json="$(curl -fsSL "$API/repos/$REPO/releases/latest")" || {
   echo "Could not read the latest release of $REPO (no release yet, or GitHub rate limit)." >&2
   exit 1
@@ -130,18 +142,121 @@ if [[ -z "$url" || "$url" == "null" ]]; then
   echo "No server jar in release $tag" >&2
   exit 1
 fi
+
+# 1. This updater, as of the release: a newer one takes over, once per run.
+if [[ -z "${AKATSUKI_UPDATER_REFRESHED:-}" ]]; then
+  if installer="$(curl -fsSL "$RAW/$REPO/$tag/deploy/akatsuki-install.sh")"; then
+    latest="$(awk -v q="'" '$0 ~ ("<<" q "UPDATER" q "$") { f = 1; next } /^UPDATER$/ { f = 0 } f' <<<"$installer")"
+    if [[ "$latest" == '#!/usr/bin/env bash'* ]] && bash -n <(printf '%s\n' "$latest") && [[ "$latest" != "$(cat "$SELF")" ]]; then
+      echo "Updating the updater to $tag"
+      printf '%s\n' "$latest" | install -m 0755 /dev/stdin "$SELF.new"
+      mv -f "$SELF.new" "$SELF"
+      AKATSUKI_UPDATER_REFRESHED=1 exec "$SELF" "$@"
+    fi
+  else
+    echo "Could not read the installer of $tag; keeping this updater" >&2
+  fi
+fi
+
+# 2. The service file.
+SERVICE_USER="$(sed -n 's/^SERVICE_USER=//p' "$CONF_DIR/install.conf" 2>/dev/null || true)"
+SERVICE_GROUP="$(sed -n 's/^SERVICE_GROUP=//p' "$CONF_DIR/install.conf" 2>/dev/null || true)"
+SERVICE_USER="${SERVICE_USER:-akatsuki}"
+SERVICE_GROUP="${SERVICE_GROUP:-$SERVICE_USER}"
+unit() {
+  cat <<UNIT
+[Unit]
+Description=Akatsuki Reader Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=$SERVICE_USER
+Group=$SERVICE_GROUP
+# Files the server creates stay writable for the group (shared media folders).
+UMask=0002
+# A /tmp of its own, so temp files left by an earlier service user can't block downloads.
+PrivateTmp=true
+EnvironmentFile=$CONF_DIR/env
+WorkingDirectory=$DATA_DIR
+# A virtual display for the server's browser and FlareSolverr's Chromium.
+# Memory: up to 40% of the machine's RAM (a fixed 1 GB was too little for a big library and the server spent its
+# time collecting garbage). An -Xmx in AKATSUKI_OPTS in $CONF_DIR/env overrides it.
+ExecStart=/usr/bin/xvfb-run -a -s "-screen 0 1280x1024x24" /usr/bin/java -XX:MaxRAMPercentage=40 -Djava.awt.headless=false \\
+  -Dsuwayomi.tachidesk.config.server.rootDir=$DATA_DIR \$AKATSUKI_OPTS -jar $INSTALL_DIR/akatsuki-server.jar
+Restart=always
+RestartSec=10
+KillMode=mixed
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+}
+# The file the installer wrote before the updater looked after it, to recognise one nobody has changed.
+installer_unit() {
+  cat <<UNIT
+[Unit]
+Description=Akatsuki Reader Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=$SERVICE_USER
+Group=$SERVICE_GROUP
+# Files the server creates stay writable for the group (shared media folders).
+UMask=0002
+# A /tmp of its own, so temp files left by an earlier service user can't block downloads.
+PrivateTmp=true
+EnvironmentFile=$CONF_DIR/env
+WorkingDirectory=$DATA_DIR
+# A virtual display for the server's browser and FlareSolverr's Chromium.
+ExecStart=/usr/bin/xvfb-run -a -s "-screen 0 1280x1024x24" /usr/bin/java -Xmx1g -Djava.awt.headless=false \\
+  -Dsuwayomi.tachidesk.config.server.rootDir=$DATA_DIR \$AKATSUKI_OPTS -jar $INSTALL_DIR/akatsuki-server.jar
+Restart=always
+RestartSec=10
+KillMode=mixed
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+}
+unit_changed=false
+wanted="$(unit)"
+if [[ -f "$UNIT_WRITTEN" ]]; then written="$(cat "$UNIT_WRITTEN")"; else written="$(installer_unit)"; fi
+if [[ ! -f "$UNIT" ]] || [[ "$(cat "$UNIT")" != "$wanted" ]]; then
+  if [[ ! -f "$UNIT" || "${AKATSUKI_REPLACE_UNIT:-}" == 1 || "$(cat "$UNIT")" == "$written" ]]; then
+    echo "Updating the service file"
+    printf '%s\n' "$wanted" >"$UNIT"
+    unit_changed=true
+  elif [[ "$wanted" != "$written" ]]; then
+    # changed in place, and this release brings a new service file: say so, and keep the file
+    echo "Not replacing $UNIT: it was changed in place (systemctl edit --full, or by hand)." >&2
+    echo "Keep your changes in a drop-in instead (sudo systemctl edit akatsuki-server), then run" >&2
+    echo "sudo AKATSUKI_REPLACE_UNIT=1 akatsuki-server-update to take the new service file." >&2
+  fi
+fi
+if [[ -f "$UNIT" && "$(cat "$UNIT")" == "$wanted" ]]; then
+  printf '%s\n' "$wanted" >"$UNIT_WRITTEN"
+fi
+if $unit_changed; then systemctl daemon-reload; fi
+
+# 3. The server.
+server_changed=false
 if [[ -f "$INSTALL_DIR/VERSION" && "$(cat "$INSTALL_DIR/VERSION")" == "$tag" ]]; then
   echo "Akatsuki server $tag is up to date"
-  exit 0
+else
+  echo "Installing Akatsuki server $tag"
+  tmp="$(mktemp)"
+  curl -fsSL "$url" -o "$tmp"
+  install -m 0644 "$tmp" "$INSTALL_DIR/akatsuki-server.jar.new"
+  rm -f "$tmp"
+  mv -f "$INSTALL_DIR/akatsuki-server.jar.new" "$INSTALL_DIR/akatsuki-server.jar"
+  echo "$tag" > "$INSTALL_DIR/VERSION"
+  server_changed=true
 fi
-echo "Installing Akatsuki server $tag"
-tmp="$(mktemp)"
-curl -fsSL "$url" -o "$tmp"
-install -m 0644 "$tmp" "$INSTALL_DIR/akatsuki-server.jar.new"
-rm -f "$tmp"
-mv -f "$INSTALL_DIR/akatsuki-server.jar.new" "$INSTALL_DIR/akatsuki-server.jar"
-echo "$tag" > "$INSTALL_DIR/VERSION"
-if systemctl is-active --quiet akatsuki-server; then
+if { $server_changed || $unit_changed; } && systemctl is-active --quiet akatsuki-server; then
   systemctl restart akatsuki-server
 fi
 UPDATER
@@ -245,34 +360,7 @@ if [[ -f "$SERVER_CONF" ]]; then
 fi
 
 echo "==> Installing systemd units"
-cat > /etc/systemd/system/akatsuki-server.service <<EOF
-[Unit]
-Description=Akatsuki Reader Server
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-User=$SERVICE_USER
-Group=$SERVICE_GROUP
-# Files the server creates stay writable for the group (shared media folders).
-UMask=0002
-# A /tmp of its own, so temp files left by an earlier service user can't block downloads.
-PrivateTmp=true
-EnvironmentFile=$CONF_DIR/env
-WorkingDirectory=$DATA_DIR
-# A virtual display for the server's browser and FlareSolverr's Chromium.
-# Memory: up to 40% of the machine's RAM (a fixed 1 GB was too little for a big library and the server spent its
-# time collecting garbage). An -Xmx in AKATSUKI_OPTS in $CONF_DIR/env overrides it.
-ExecStart=/usr/bin/xvfb-run -a -s "-screen 0 1280x1024x24" /usr/bin/java -XX:MaxRAMPercentage=40 -Djava.awt.headless=false \\
-  -Dsuwayomi.tachidesk.config.server.rootDir=$DATA_DIR \$AKATSUKI_OPTS -jar $INSTALL_DIR/akatsuki-server.jar
-Restart=always
-RestartSec=10
-KillMode=mixed
-TimeoutStopSec=30
-
-[Install]
-WantedBy=multi-user.target
-EOF
+# akatsuki-server.service itself is written by the updater (run above), which keeps it in step with releases.
 
 cat > /etc/systemd/system/akatsuki-server-update.service <<'EOF'
 [Unit]

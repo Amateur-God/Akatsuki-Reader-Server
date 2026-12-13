@@ -36,6 +36,26 @@ The timer checks for a new release once a day. To update now:
 Both keep your data and settings. The log's first line shows the running version, for example
 `Running Akatsuki-Reader-Server v2.4.2373-akatsuki.21`.
 
+An update also brings the newest updater and service file (`/etc/systemd/system/akatsuki-server.service`), for
+example a change to how much memory the server may use. To change the service yourself, use a drop-in, which
+updates never touch:
+
+```bash
+sudo systemctl edit akatsuki-server
+```
+
+For example, to give the server a fixed amount of memory instead of the default (up to 40% of RAM):
+
+```ini
+[Service]
+Environment=JAVA_TOOL_OPTIONS=-Xmx4g
+```
+
+A service file changed in place (`systemctl edit --full`, or by hand) is kept as it is, and the update log says
+when a newer one is available. To take the new one, move your changes into a drop-in and run
+`sudo AKATSUKI_REPLACE_UNIT=1 akatsuki-server-update`. Servers installed before the updater looked after the service
+file need the install command run once more.
+
 ## Where the login is kept
 
 The login is in `/var/lib/akatsuki-server/server.conf`, which only the service user can read. It is never put on the
