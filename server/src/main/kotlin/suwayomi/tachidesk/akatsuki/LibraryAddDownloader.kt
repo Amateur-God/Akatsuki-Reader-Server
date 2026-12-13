@@ -20,7 +20,9 @@ import suwayomi.tachidesk.manga.model.table.MangaUserTable
 
 object LibraryAddDownloader {
     private val logger = KotlinLogging.logger {}
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // background work, behind what the user is waiting for (see SourceGate)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + RequestLane.element(Lane.BACKGROUND))
 
     /**
      * Returns the ids from [mangaIds] that are currently in [userId]'s library.

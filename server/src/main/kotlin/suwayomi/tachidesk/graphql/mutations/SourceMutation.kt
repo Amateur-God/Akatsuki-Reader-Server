@@ -313,23 +313,26 @@ class SourceMutation {
             // }
 
             val source = GetSource.getSourceOrNull(sourceId)!!
+            // Akatsuki: in its lane's turn at the source (see SourceGate)
             val mangasPage =
-                when (type) {
-                    FetchSourceMangaType.SEARCH -> {
-                        source.getSearchManga(
-                            page = page,
-                            query = query.orEmpty(),
-                            filters = updateFilterList(source, filters),
-                        )
-                    }
+                suwayomi.tachidesk.akatsuki.SourceGate.enter(source.id, "browse") {
+                    when (type) {
+                        FetchSourceMangaType.SEARCH -> {
+                            source.getSearchManga(
+                                page = page,
+                                query = query.orEmpty(),
+                                filters = updateFilterList(source, filters),
+                            )
+                        }
 
-                    FetchSourceMangaType.POPULAR -> {
-                        source.getPopularManga(page)
-                    }
+                        FetchSourceMangaType.POPULAR -> {
+                            source.getPopularManga(page)
+                        }
 
-                    FetchSourceMangaType.LATEST -> {
-                        if (!source.supportsLatest) throw Exception("Source does not support latest")
-                        source.getLatestUpdates(page)
+                        FetchSourceMangaType.LATEST -> {
+                            if (!source.supportsLatest) throw Exception("Source does not support latest")
+                            source.getLatestUpdates(page)
+                        }
                     }
                 }
 

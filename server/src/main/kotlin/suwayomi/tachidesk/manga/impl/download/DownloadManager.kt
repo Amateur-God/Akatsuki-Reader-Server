@@ -63,7 +63,13 @@ private val logger = KotlinLogging.logger {}
 
 @OptIn(FlowPreview::class)
 object DownloadManager {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // Akatsuki: downloads are background work, behind what the user is waiting for (see SourceGate)
+    private val scope =
+        CoroutineScope(
+            SupervisorJob() + Dispatchers.Default +
+                suwayomi.tachidesk.akatsuki.RequestLane
+                    .element(suwayomi.tachidesk.akatsuki.Lane.BACKGROUND),
+        )
     private val downloadQueue = CopyOnWriteArrayList<DownloadQueueItem>()
     private val downloadUpdates = CopyOnWriteArraySet<DownloadUpdate>()
     private val downloaders = ConcurrentHashMap<Long, Downloader>()

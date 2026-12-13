@@ -134,12 +134,15 @@ object Manga {
                     }
             }
 
-        return source.getMangaUpdate(
-            sManga,
-            sChapters,
-            fetchDetails = fetchDetails,
-            fetchChapters = fetchChapters,
-        )
+        // Akatsuki: in its lane's turn at the source (see SourceGate)
+        return suwayomi.tachidesk.akatsuki.SourceGate.enter(source.id, "details and chapters") {
+            source.getMangaUpdate(
+                sManga,
+                sChapters,
+                fetchDetails = fetchDetails,
+                fetchChapters = fetchChapters,
+            )
+        }
     }
 
     suspend fun fetchManga(mangaId: Int): SManga? {

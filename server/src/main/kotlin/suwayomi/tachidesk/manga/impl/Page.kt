@@ -124,7 +124,10 @@ object Page {
         source as HttpSource
 
         if (pageEntry[PageTable.imageUrl] == null) {
-            val trueImageUrl = getTrueImageUrl(tachiyomiPage, source)
+            // Akatsuki: in its lane's turn at the source (see SourceGate)
+            val trueImageUrl =
+                suwayomi.tachidesk.akatsuki.SourceGate
+                    .enter(source.id, "image url") { getTrueImageUrl(tachiyomiPage, source) }
             transaction {
                 PageTable.update({ (PageTable.chapter eq chapterId) and (PageTable.index eq index) }) {
                     it[imageUrl] = trueImageUrl
@@ -138,7 +141,9 @@ object Page {
 
         // Note: don't care about invalidating cache because OS cache is not permanent
         return getImageResponse(cacheSaveDir, fileName) {
-            source.getImage(tachiyomiPage)
+            // Akatsuki: in its lane's turn at the source (see SourceGate); a cached page never queues
+            suwayomi.tachidesk.akatsuki.SourceGate
+                .enter(source.id, "page") { source.getImage(tachiyomiPage) }
         }
     }
 

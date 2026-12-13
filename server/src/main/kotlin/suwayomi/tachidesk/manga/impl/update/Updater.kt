@@ -61,7 +61,14 @@ import kotlin.time.Duration.Companion.seconds
 class Updater : IUpdater {
     private val logger = KotlinLogging.logger {}
     private val notifyFlowScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    // Akatsuki: library updates are background work, behind what the user is waiting for (see SourceGate)
+    private val scope =
+        CoroutineScope(
+            SupervisorJob() + Dispatchers.Default +
+                suwayomi.tachidesk.akatsuki.RequestLane
+                    .element(suwayomi.tachidesk.akatsuki.Lane.BACKGROUND),
+        )
 
     private val notifyFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 

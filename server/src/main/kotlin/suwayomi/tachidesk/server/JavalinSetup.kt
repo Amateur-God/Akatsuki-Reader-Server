@@ -71,7 +71,16 @@ object JavalinSetup {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    fun <T> future(block: suspend CoroutineScope.() -> T): CompletableFuture<T> = scope.future(block = block)
+    // Akatsuki: marks a background request admitted by RequestAdmission, released when the request ends
+    private const val AKATSUKI_ADMITTED = "akatsukiAdmittedBackground"
+
+    // Akatsuki: the work keeps the lane (user request or background) of the request that started it
+    fun <T> future(block: suspend CoroutineScope.() -> T): CompletableFuture<T> =
+        scope.future(
+            suwayomi.tachidesk.akatsuki.RequestLane
+                .element(),
+            block = block,
+        )
 
     fun javalinSetup() {
         val app =
@@ -149,7 +158,10 @@ object JavalinSetup {
                         after { ctx ->
                             // If not matched, the request was for an invalid endpoint
                             // Return a 404 instead of redirecting to the UI for usability
-                            if (ctx.endpoints().lastHttpEndpoint()?.path == null || ctx.endpoints().lastHttpEndpoint()?.path == "*") {
+                            // Akatsuki: but keep the 503 of a background request refused by RequestAdmission
+                            if (ctx.status() != HttpStatus.SERVICE_UNAVAILABLE &&
+                                (ctx.endpoints().lastHttpEndpoint()?.path == null || ctx.endpoints().lastHttpEndpoint()?.path == "*")
+                            ) {
                                 throw NotFoundResponse()
                             }
                         }
@@ -263,6 +275,41 @@ object JavalinSetup {
         }
 
         beforeMatched { ctx ->
+            // Akatsuki: the request's lane, and admission of the app's background requests (see SourceGate)
+            val akatsukiLane =
+                suwayomi.tachidesk.akatsuki.RequestLane
+                    .fromHeader(ctx.header(suwayomi.tachidesk.akatsuki.RequestLane.HEADER))
+            suwayomi.tachidesk.akatsuki.RequestLane
+                .set(akatsukiLane)
+            if (ctx.path().startsWith(ServerSubpath.maybeAddAsPrefix("/api/"))) {
+                if (akatsukiLane == suwayomi.tachidesk.akatsuki.Lane.BACKGROUND && ctx.method() != HandlerType.OPTIONS) {
+                    if (!suwayomi.tachidesk.akatsuki.RequestAdmission
+                            .tryEnterBackground()
+                    ) {
+                        ctx.header(
+                            suwayomi.tachidesk.akatsuki.RequestAdmission.LIMIT_HEADER,
+                            suwayomi.tachidesk.akatsuki.RequestAdmission
+                                .currentLimit()
+                                .toString(),
+                        )
+                        ctx.header(
+                            "Retry-After",
+                            suwayomi.tachidesk.akatsuki.RequestAdmission.RETRY_AFTER_SECONDS
+                                .toString(),
+                        )
+                        ctx.status(HttpStatus.SERVICE_UNAVAILABLE)
+                        throw io.javalin.http.HttpResponseException(HttpStatus.SERVICE_UNAVAILABLE.code, "Busy, retry later")
+                    }
+                    ctx.attribute(AKATSUKI_ADMITTED, true)
+                }
+                ctx.header(
+                    suwayomi.tachidesk.akatsuki.RequestAdmission.LIMIT_HEADER,
+                    suwayomi.tachidesk.akatsuki.RequestAdmission
+                        .currentLimit()
+                        .toString(),
+                )
+            }
+
             val isWebManifest =
                 listOf("site.webmanifest", "manifest.json", "login.html").any {
                     ctx.path().endsWith(it)
@@ -320,6 +367,15 @@ object JavalinSetup {
 
             ctx.setAttribute(Attribute.TachideskUser, runBlocking { getUserFromContext(ctx) })
             ctx.setAttribute(Attribute.TachideskBasic, credentialsValid())
+        }
+
+        // Akatsuki: a background request the server admitted is done (with or without an error)
+        after { ctx ->
+            if (ctx.attribute<Boolean>(AKATSUKI_ADMITTED) == true) {
+                ctx.attribute(AKATSUKI_ADMITTED, false)
+                suwayomi.tachidesk.akatsuki.RequestAdmission
+                    .leaveBackground()
+            }
         }
 
         wsBeforeUpgrade { ctx ->

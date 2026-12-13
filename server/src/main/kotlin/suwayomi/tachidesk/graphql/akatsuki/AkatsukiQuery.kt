@@ -144,6 +144,12 @@ data class AkatsukiSyncHost(
     val apiKey: String,
 )
 
+data class AkatsukiLoad(
+    val backgroundInFlight: Int,
+    val backgroundLimit: Int,
+    val interactiveInFlight: Int,
+)
+
 class AkatsukiQuery {
     /** Whether the WebUI can update this server, and why not. */
     @RequireAuth
@@ -179,6 +185,7 @@ class AkatsukiQuery {
                     "cloudflare-bypass-status",
                     "vpn",
                     "server-update",
+                    "request-lanes",
                 ),
         )
 
@@ -206,6 +213,21 @@ class AkatsukiQuery {
     @RequireAuth
     @RequirePermissions(UserPermission.MANAGE_SETTINGS)
     fun akatsukiVpn(): AkatsukiVpnStatus = currentVpnStatus()
+
+    /** How busy the server is with the app's background requests and the user's requests to sources. */
+    @RequireAuth
+    fun akatsukiLoad(): AkatsukiLoad =
+        AkatsukiLoad(
+            backgroundInFlight =
+                suwayomi.tachidesk.akatsuki.RequestAdmission
+                    .backgroundInFlight(),
+            backgroundLimit =
+                suwayomi.tachidesk.akatsuki.RequestAdmission
+                    .currentLimit(),
+            interactiveInFlight =
+                suwayomi.tachidesk.akatsuki.RequestAdmission
+                    .interactiveInFlight(),
+        )
 
     /** Hosts the server is getting past Cloudflare for right now (with FlareSolverr). */
     @RequireAuth

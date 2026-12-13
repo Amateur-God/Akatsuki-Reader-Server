@@ -95,18 +95,22 @@ suspend fun refreshChapterPageList(
         val mangaEntry = transaction { MangaTable.selectAll().where { MangaTable.id eq mangaId }.first() }
         val source = getSourceOrStub(mangaEntry[MangaTable.sourceReference])
 
+        // Akatsuki: in its lane's turn at the source (see SourceGate)
         val pageList =
-            source
-                .getPageList(
-                    SChapter.create().apply {
-                        url = chapterEntry[ChapterTable.url]
-                        name = chapterEntry[ChapterTable.name]
-                        scanlator = chapterEntry[ChapterTable.scanlator]
-                        chapter_number = chapterEntry[ChapterTable.chapter_number]
-                        date_upload = chapterEntry[ChapterTable.date_upload]
-                        memo = chapterEntry[ChapterTable.memo]
-                    },
-                ).mapIndexed { index, page -> Page(index, page.url, page.imageUrl, page.uri) }
+            suwayomi.tachidesk.akatsuki.SourceGate
+                .enter(source.id, "page list") {
+                    source
+                        .getPageList(
+                            SChapter.create().apply {
+                                url = chapterEntry[ChapterTable.url]
+                                name = chapterEntry[ChapterTable.name]
+                                scanlator = chapterEntry[ChapterTable.scanlator]
+                                chapter_number = chapterEntry[ChapterTable.chapter_number]
+                                date_upload = chapterEntry[ChapterTable.date_upload]
+                                memo = chapterEntry[ChapterTable.memo]
+                            },
+                        )
+                }.mapIndexed { index, page -> Page(index, page.url, page.imageUrl, page.uri) }
 
         transaction {
             ChapterTable.update({ ChapterTable.id eq chapterId }) {
