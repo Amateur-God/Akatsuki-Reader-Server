@@ -96,6 +96,8 @@ object JavalinSetup {
 
                 var connectorAdded = false
                 config.jetty.modifyServer { server ->
+                    // Akatsuki: the web thread pool, one of the loads the background limit follows
+                    suwayomi.tachidesk.akatsuki.ServerLoad.webThreads = server.threadPool
                     if (!connectorAdded) {
                         val connector =
                             ServerConnector(server).apply {
@@ -169,6 +171,9 @@ object JavalinSetup {
                 }
 
                 config.events.serverStarted {
+                    // Akatsuki: start following the server's load for the background limit
+                    suwayomi.tachidesk.akatsuki.ServerLoad
+                        .start(scope)
                     val addresses =
                         try {
                             when (serverConfig.ip.value) {

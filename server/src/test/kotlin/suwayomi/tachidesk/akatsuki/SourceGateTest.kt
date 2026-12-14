@@ -89,7 +89,7 @@ class SourceGateTest {
         }
 
     @Test
-    fun onlyAFewBackgroundRequestsRunPerSource() =
+    fun backgroundRequestsToASourceHaveNoFixedCap() =
         runBlocking {
             val source = 1003L
             val running = AtomicInteger()
@@ -100,18 +100,23 @@ class SourceGateTest {
                         SourceGate.enter(source, "test") {
                             val now = running.incrementAndGet()
                             most.updateAndGet { maxOf(it, now) }
-                            delay(50)
+                            delay(200)
                             running.decrementAndGet()
                         }
                     }
                 }.awaitAll()
-            assertEquals(2, most.get())
-            // another source has slots of its own
-            val other = AtomicInteger()
-            (1..2)
-                .map { async(Dispatchers.IO + background) { SourceGate.enter(1004L, "test") { other.incrementAndGet() } } }
-                .awaitAll()
-            assertEquals(2, other.get())
+            assertEquals(8, most.get())
+            // a block that answers null runs once
+            val runs = AtomicInteger()
+            val answer: String? =
+                withContext(Dispatchers.IO + background) {
+                    SourceGate.enter(1004L, "test") {
+                        runs.incrementAndGet()
+                        null
+                    }
+                }
+            assertEquals(null, answer)
+            assertEquals(1, runs.get())
         }
 
     @Test
@@ -156,19 +161,43 @@ class SourceGateTest {
         }
 
     @Test
+    fun withoutPressureTheLimitIsTheServersFullCapacity() {
+        ServerLoad.reset()
+        assertEquals(ServerLoad.capacity(), RequestAdmission.currentLimit())
+        assertEquals(250, ServerLoad.capacity())
+    }
+
+    @Test
     fun backgroundRequestsAreAdmittedUpToTheLimit() {
+        ServerLoad.reset()
+        // under pressure with 4 in flight, the limit drops below that
+        ServerLoad.update(listOf("worker threads busy"), inFlight = 4)
         val limit = RequestAdmission.currentLimit()
-        assertEquals(8, limit)
+        assertEquals(3, limit)
         repeat(limit) { assertTrue(RequestAdmission.tryEnterBackground()) }
         assertFalse(RequestAdmission.tryEnterBackground())
         RequestAdmission.leaveBackground()
         assertTrue(RequestAdmission.tryEnterBackground())
         repeat(limit) { RequestAdmission.leaveBackground() }
         assertEquals(0, RequestAdmission.backgroundInFlight())
-        // fewer while the user waits on something
-        RequestAdmission.interactiveStarted()
-        assertEquals(4, RequestAdmission.currentLimit())
-        RequestAdmission.interactiveFinished()
-        assertEquals(8, RequestAdmission.currentLimit())
+        assertEquals(listOf("worker threads busy"), ServerLoad.pressure)
+        ServerLoad.reset()
+    }
+
+    @Test
+    fun theLimitFallsUnderPressureAndClimbsBackWhenClear() {
+        // cut below what is in flight, never below 1
+        assertEquals(30, ServerLoad.next(limit = 250, capacity = 250, inFlight = 40, underPressure = true))
+        assertEquals(1, ServerLoad.next(limit = 1, capacity = 250, inFlight = 1, underPressure = true))
+        assertEquals(1, ServerLoad.next(limit = 250, capacity = 250, inFlight = 0, underPressure = true))
+        // back to full capacity within seconds of the pressure clearing
+        var limit = 1
+        var seconds = 0
+        while (limit < 250) {
+            limit = ServerLoad.next(limit, capacity = 250, inFlight = 0, underPressure = false)
+            seconds++
+        }
+        assertEquals(250, limit)
+        assertTrue(seconds <= 30, "took $seconds s")
     }
 }

@@ -38,6 +38,9 @@ object DBManager {
     @Volatile
     private var hikariDataSource: HikariDataSource? = null
 
+    // Akatsuki: requests waiting for a database connection right now (0 without a connection pool), see ServerLoad
+    fun threadsAwaitingConnection(): Int = runCatching { hikariDataSource?.hikariPoolMXBean?.threadsAwaitingConnection }.getOrNull() ?: 0
+
     private fun createHikariDataSource(): HikariDataSource {
         val applicationDirs = Injekt.get<ApplicationDirs>()
         val config =

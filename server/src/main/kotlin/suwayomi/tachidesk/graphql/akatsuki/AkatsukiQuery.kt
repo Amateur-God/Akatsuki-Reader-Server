@@ -148,6 +148,8 @@ data class AkatsukiLoad(
     val backgroundInFlight: Int,
     val backgroundLimit: Int,
     val interactiveInFlight: Int,
+    /** What the server found short at its last check (empty while it keeps up); the limit follows it. */
+    val pressure: List<String>,
 )
 
 class AkatsukiQuery {
@@ -227,6 +229,7 @@ class AkatsukiQuery {
             interactiveInFlight =
                 suwayomi.tachidesk.akatsuki.RequestAdmission
                     .interactiveInFlight(),
+            pressure = suwayomi.tachidesk.akatsuki.ServerLoad.pressure,
         )
 
     /** Hosts the server is getting past Cloudflare for right now (with FlareSolverr). */

@@ -9,11 +9,12 @@ package suwayomi.tachidesk.akatsuki
  * - a request is INTERACTIVE unless it says otherwise: the WebUI, readers and app screens send nothing, and the
  *   app marks its background work with the X-Akatsuki-Priority: background header (RequestLane);
  * - the server's own downloader, library updater and library-add downloads are BACKGROUND;
- * - per source, background work waits while the user is waiting on that source, and only a few background requests
- *   run against one source at a time (SourceGate);
- * - background requests from the app are admitted up to a limit, which the server publishes with every API
- *   response (X-Akatsuki-Background-Limit), lowered while the user is waiting on something; past it the server
- *   answers 503 with Retry-After before doing any work (RequestAdmission).
+ * - per source, background work waits while the user is waiting on that source (SourceGate);
+ * - background requests from the app are admitted up to a limit the server works out from its own load: its full
+ *   capacity while nothing is under pressure, cut back when its threads, database or memory start to run short, and
+ *   raised again as they recover (ServerLoad). The limit goes out with every API response
+ *   (X-Akatsuki-Background-Limit); past it the server answers 503 with Retry-After before doing any work
+ *   (RequestAdmission).
  */
 
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -58,8 +59,8 @@ object RequestLane {
 object SourceGate {
     private val logger = KotlinLogging.logger {}
 
-    /** Background requests running against one source at a time. */
-    private val backgroundPerSource = Integer.getInteger("akatsuki.gate.backgroundPerSource", 2).coerceAtLeast(1)
+    /** Background requests running against one source at a time; 0 (the default): no limit of its own. */
+    private val backgroundPerSource = Integer.getInteger("akatsuki.gate.backgroundPerSource", 0).coerceAtLeast(0)
 
     /** The longest background work waits for the user's requests to a source to finish before it goes anyway. */
     private val maxYield: Duration = Integer.getInteger("akatsuki.gate.maxYieldSeconds", 20).seconds
@@ -71,7 +72,7 @@ object SourceGate {
         backgroundLimit: Int,
     ) {
         val interactive = MutableStateFlow(0)
-        val background = Semaphore(backgroundLimit)
+        val background = if (backgroundLimit > 0) Semaphore(backgroundLimit) else null
     }
 
     private val states = ConcurrentHashMap<Long, SourceState>()
@@ -115,10 +116,12 @@ object SourceGate {
                 Lane.BACKGROUND -> {
                     // the user's requests to this source first, but never wait behind them forever
                     withTimeoutOrNull(maxYield) { state.interactive.first { it == 0 } }
-                    state.background.withPermit {
+                    val run: suspend () -> T = {
                         waited = start.elapsedNow()
                         withContext(inside) { block() }
                     }
+                    val permits = state.background
+                    if (permits == null) run() else permits.withPermit { run() }
                 }
             }
         } finally {
@@ -133,11 +136,9 @@ object SourceGate {
     }
 }
 
-/** Admission of the app's background requests, server-wide. */
+/** Admission of the app's background requests, server-wide, up to the limit [ServerLoad] sets. */
 object RequestAdmission {
     const val LIMIT_HEADER = "X-Akatsuki-Background-Limit"
-
-    private val limit = Integer.getInteger("akatsuki.gate.backgroundRequests", 8).coerceAtLeast(0)
 
     /** Seconds the app is asked to wait when the server turns a background request away. */
     const val RETRY_AFTER_SECONDS = 2
@@ -145,14 +146,14 @@ object RequestAdmission {
     private val background = AtomicInteger()
     private val interactive = AtomicInteger()
 
-    /** Background requests the app may have in flight now: fewer while the user is waiting on something. */
-    fun currentLimit(): Int = if (interactive.get() > 0) (limit / 2).coerceAtLeast(minOf(limit, 1)) else limit
+    /** Background requests the app may have in flight now. */
+    fun currentLimit(): Int = ServerLoad.limit
 
     fun backgroundInFlight(): Int = background.get()
 
     fun interactiveInFlight(): Int = interactive.get()
 
-    /** Admits a background request, or returns false when the server already has enough of them. */
+    /** Admits a background request, or returns false when the server can't take more right now. */
     fun tryEnterBackground(): Boolean {
         while (true) {
             val now = background.get()
