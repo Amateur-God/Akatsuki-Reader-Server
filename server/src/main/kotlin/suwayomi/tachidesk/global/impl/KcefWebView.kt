@@ -403,6 +403,13 @@ class KcefWebView {
         logger.trace { "Start cookie flush" }
         CefCookieManager.getGlobalManager().visitAllCookies { it, _, _, _ ->
             try {
+                // Akatsuki: a clearance earned on an earlier IP (before a VPN switch) stays out of the server's store
+                if (it.name == "cf_clearance" &&
+                    suwayomi.tachidesk.akatsuki.cloudflare.CloudflareChallenges
+                        .isRefusedClearance(it.value)
+                ) {
+                    return@visitAllCookies true
+                }
                 // Akatsuki: a clearance the server doesn't have yet was earned in this browser
                 if (it.name == "cf_clearance") {
                     val domain = it.domain.removePrefix(".")

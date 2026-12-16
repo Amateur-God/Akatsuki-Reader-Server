@@ -87,6 +87,8 @@ object CloudflareChallenges {
         val url = "${request.url.scheme}://$host/"
         val now = Instant.now().epochSecond
         val isNew = host !in pendingFlow.value
+        // whether this request went out with a clearance at all: tells a cookie that never arrives from one refused
+        val sent = clearancesFor(request.url)
         pendingFlow.update { current ->
             val existing = current[host]
             current +
@@ -102,7 +104,16 @@ object CloudflareChallenges {
                 )
         }
         // Once per host until solved: every queued chapter and browse request would otherwise repeat it.
-        if (isNew) logger.info { "Cloudflare challenge needs a human for $host" }
+        if (isNew) {
+            logger.info {
+                "Cloudflare challenge needs a human for $host" +
+                    if (sent.isEmpty()) {
+                        " (the request had no clearance cookie)"
+                    } else {
+                        " (its clearance cookie was refused; sent with user agent ${ClearanceAgents.forHost(host) ?: "the default"})"
+                    }
+            }
+        }
         return CloudflareChallengeRequiredException(url, host, cause)
     }
 
@@ -171,6 +182,15 @@ object CloudflareChallenges {
 
     /** The server's IP changed (VPN switch): blocks, checks and the solver back-off belonged to the old one. */
     fun resetAfterIpChange() {
+        // clearances belong to the old IP; the server's browser still holds copies and would hand them back
+        rejectClearances(
+            runCatching {
+                network.cookieStore
+                    .getStoredCookies()
+                    .filter { it.name == CLEARANCE }
+                    .map { it.value }
+            }.getOrDefault(emptyList()),
+        )
         blockedHosts.clear()
         pendingFlow.value = emptyMap()
     }
@@ -182,11 +202,40 @@ object CloudflareChallenges {
         markSolved(host)
     }
 
-    /** True when the server's cookie store holds a clearance cookie for [url]'s host. */
+    /**
+     * True when the server's cookie store holds a clearance cookie for [url]'s host, other than one from before the
+     * VPN's last IP change: the server's browser still holds those and copies them back, and they belong to the old IP.
+     */
     fun hasClearance(url: String): Boolean {
         val httpUrl = url.toHttpUrlOrNull() ?: return false
-        return network.cookieStore.get(httpUrl).any { it.name == "cf_clearance" }
+        return clearancesFor(httpUrl).any { !isRefusedClearance(it) }
     }
+
+    private const val CLEARANCE = "cf_clearance"
+
+    /** Clearance values earned on an earlier IP, newest last; bounded, as the values are one-off tokens. */
+    private val refusedClearances = LinkedHashSet<String>()
+
+    private fun clearancesFor(url: okhttp3.HttpUrl): List<String> =
+        runCatching {
+            network.cookieStore
+                .get(url)
+                .filter { it.name == CLEARANCE }
+                .map { it.value }
+        }.getOrDefault(emptyList())
+
+    private fun rejectClearances(values: Collection<String>) {
+        if (values.isEmpty()) return
+        synchronized(refusedClearances) {
+            refusedClearances.addAll(values)
+            while (refusedClearances.size > MAX_REFUSED) refusedClearances.remove(refusedClearances.first())
+        }
+    }
+
+    /** True for a clearance cookie from an earlier IP (the server's browser copying it back is ignored). */
+    fun isRefusedClearance(value: String): Boolean = synchronized(refusedClearances) { value in refusedClearances }
+
+    private const val MAX_REFUSED = 500
 
     /** Removes [host] from the pending list and retries downloads that failed in the meantime. */
     fun markSolved(host: String) {
