@@ -96,6 +96,8 @@ class NetworkHelper(
                 ).apply {
                     level = HttpLoggingInterceptor.Level.BASIC
                 }
+            // Akatsuki: a request Cloudflare challenges despite a clearance is repeated in the server's browser
+            builder.addNetworkInterceptor(suwayomi.tachidesk.akatsuki.cloudflare.BrowserFetch.Fallback)
             // Akatsuki: a site with a Cloudflare clearance gets the user agent that earned it
             builder.addNetworkInterceptor(suwayomi.tachidesk.akatsuki.cloudflare.ClearanceAgents.PinnedUserAgentInterceptor)
             // Akatsuki: repeated "too many requests" from a site switches the VPN server

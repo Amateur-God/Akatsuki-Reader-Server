@@ -211,6 +211,9 @@ object CloudflareChallenges {
         return clearancesFor(httpUrl).any { !isRefusedClearance(it) }
     }
 
+    /** True when a request to [url] goes out with a clearance cookie earned on the server's current IP. */
+    fun hasUsableClearance(url: okhttp3.HttpUrl): Boolean = clearancesFor(url).any { !isRefusedClearance(it) }
+
     private const val CLEARANCE = "cf_clearance"
 
     /** Clearance values earned on an earlier IP, newest last; bounded, as the values are one-off tokens. */
