@@ -27,6 +27,18 @@ import suwayomi.tachidesk.server.user.UserPermission
 /** Version of the Akatsuki API. Bump it when the app needs to know about a change. */
 const val AKATSUKI_API_VERSION = 1
 
+/** A series moved from one source to another (see MigrationLog). */
+data class AkatsukiMigration(
+    val seq: Long,
+    val fromSourceId: Long,
+    val fromUrl: String,
+    val toSourceId: Long,
+    val toUrl: String,
+) {
+    constructor(entry: suwayomi.tachidesk.akatsuki.MigrationLog.Entry) :
+        this(entry.seq, entry.fromSourceId, entry.fromUrl, entry.toSourceId, entry.toUrl)
+}
+
 data class AkatsukiCapabilities(
     val fork: String,
     val apiVersion: Int,
@@ -188,11 +200,19 @@ class AkatsukiQuery {
                     "vpn",
                     "server-update",
                     "request-lanes",
+                    "migration-log",
                 ),
         )
 
     @RequireAuth
     fun akatsukiSettings(): AkatsukiSettingsType = currentAkatsukiSettings()
+
+    /** Library migrations recorded after [after] (a seq from an earlier answer), oldest first; all of them for null. */
+    @RequireAuth
+    fun akatsukiMigrations(after: Long? = null): List<AkatsukiMigration> =
+        suwayomi.tachidesk.akatsuki.MigrationLog
+            .since(after)
+            .map(::AkatsukiMigration)
 
     @RequireAuth
     fun akatsukiFlareSolverrStatus(): AkatsukiFlareSolverrStatus =

@@ -163,6 +163,10 @@ object GraphQLSchemaProvider {
                         TopLevelObject(InfoSubscription()),
                         TopLevelObject(SyncSubscription()),
                         TopLevelObject(UpdateSubscription()),
+                        TopLevelObject(
+                            suwayomi.tachidesk.graphql.subscriptions
+                                .AkatsukiSubscription(),
+                        ),
                     ),
             )
         }

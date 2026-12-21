@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.source.model.MangasPage
 import eu.kanade.tachiyomi.source.model.SManga
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import suwayomi.tachidesk.akatsuki.AkatsukiSettings
@@ -169,6 +170,32 @@ class AkatsukiMutation {
                 thumbnail_url = input.thumbnailUrl
             }
         return MangasPage(listOf(manga), false).insertOrUpdate(input.sourceId).first()
+    }
+
+    /**
+     * Records that the series in [fromMangaIds] moves to [toMangaId] (a migration that is starting, in the web UI or
+     * the app), so the other clients move their own entry across in one step. Returns the recorded entries.
+     */
+    @RequireAuth
+    fun akatsukiRecordMigration(
+        fromMangaIds: List<Int>,
+        toMangaId: Int,
+    ): List<AkatsukiMigration> {
+        val places =
+            transaction {
+                MangaTable
+                    .select(MangaTable.id, MangaTable.sourceReference, MangaTable.url)
+                    .where { MangaTable.id inList (fromMangaIds + toMangaId) }
+                    .associate {
+                        it[MangaTable.id].value to
+                            suwayomi.tachidesk.akatsuki.MigrationLog
+                                .Place(it[MangaTable.sourceReference], it[MangaTable.url])
+                    }
+            }
+        val to = places[toMangaId] ?: return emptyList()
+        return suwayomi.tachidesk.akatsuki.MigrationLog
+            .record(fromMangaIds.mapNotNull { places[it] }, to)
+            .map(::AkatsukiMigration)
     }
 
     /** The app reports that the user finished a challenge for [host]. */
